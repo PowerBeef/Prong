@@ -8,13 +8,18 @@
     "build": "python3 app/pack.py && python3 app/pack.py --site",
     "core": "./core/build.sh",
     "test": "node test/run.cjs",
-    "start": "npx --yes http-server dist -p 8080 -c-1"
+    "start": "npx --yes http-server dist -p 8080 -c-1",
+    "lint": "node test/lint.cjs && prettier --check \"app/*.js\" core/gpu.js",
+    "format": "prettier --write \"app/*.js\" core/gpu.js"
   },
   "devDependencies": {
     "@fontsource/onest": "6.0.0",
     "@fontsource/unbounded": "6.0.0",
     "aedes": "2.2.1",
+    "eslint": "10.17.0",
+    "globals": "17.15.1",
     "playwright": "1.63.0",
+    "prettier": "3.10.3",
     "webgpu": "0.6.2",
     "ws": "8.23.4"
   }
