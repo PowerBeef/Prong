@@ -21,3 +21,11 @@ exports.serve = (file = process.env.HTML || built, port = 8123) =>
 exports.launch = (extra = []) => chromium.launch({ headless: true, ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chromium' }), args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--enable-features=Vulkan', '--use-angle=swiftshader', '--use-vulkan=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required', ...extra] });
 exports.phone = { landscape: { viewport: { width: 852, height: 393 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }, portrait: { viewport: { width: 393, height: 852 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true } };
 exports.watch = (page, tag = '') => { page.on('console', m => { const t = m.text(); if (!/software adapter|GPU stall|sw\.js/.test(t)) console.log(tag, m.type(), t.slice(0, 300)); }); page.on('pageerror', e => console.log(tag, 'PAGEERROR', String(e.stack || e).slice(0, 500))); };
+// Test machines without a graphics card refresh their screen as slowly as 20 times a second. This gives the engine a
+// clock of its own, for tests that have to run in real time. Call it before the first game.
+exports.steady = page =>
+  page.evaluate(() => {
+    const before = window.unpack;
+    const clock = 'self.requestAnimationFrame = f => setTimeout(() => f(performance.now()), 8);\n';
+    window.unpack = async id => (id == 'engine' ? text.encode(clock + untext.decode(await before(id))) : before(id));
+  });

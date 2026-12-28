@@ -88,7 +88,7 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 | `lag`, `life`, `relay` | Online play, also over a bad connection |
 | `site` | The website, with its offline copy, at its real address. Needs `openssl` |
 
-After a change that is meant to change them, `core/check` and `core/programs` write new values with `--write`. Set `CHROME` to use another browser. On a computer without a GPU, `VK_DRIVER_FILES` can point to a software Vulkan driver.
+After a change that is meant to change them, `core/check` and `core/programs` write new values with `--write`. Set `CHROME` to use another browser. On a computer without a graphics card, `VK_DRIVER_FILES` can point to a software Vulkan driver, and `test/software-gpu.sh` makes a browser that uses it.
 
 The core tests need Node 24 with `--experimental-wasm-jspi` for the way that phones with a recent browser take; `npm test` sees to that.
 

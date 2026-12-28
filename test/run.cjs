@@ -55,6 +55,7 @@ for (const [group, name, what, want, ...args] of tests) {
   const seconds = ((Date.now() - start) / 1000).toFixed(0);
   if (!good) bad++;
   console.log(good ? 'ok  ' : 'FAIL', what, seconds + ' s');
+  if (!good && process.env.GITHUB_ACTIONS) console.log(`::error title=${name}::${what}: ${(text.match(/^(FAIL|PAGEERROR).*/m) || [''])[0].slice(0, 300)}`);
   if (!good) console.log(text.split('\n').filter(l => !/ warning |^Warning/.test(l)).slice(-40).join('\n'));
   else if (name == 'core/check') console.log(text.split('\n').filter(l => /per field|takes/.test(l)).join('\n'));
   table.push(`| ${good ? '✅' : '❌'} | ${what} | ${seconds} |`);

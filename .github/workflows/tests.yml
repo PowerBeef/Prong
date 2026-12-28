@@ -60,7 +60,12 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      - name: Install a browser, with a graphics card made of software
+        run: |
+          npx playwright install --with-deps chromium
+          sudo apt-get install -yq mesa-vulkan-drivers libvulkan1
+          echo "VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" >> "$GITHUB_ENV"
+          echo "CHROME=$(test/software-gpu.sh)" >> "$GITHUB_ENV"
       - run: npm test -- ${{ matrix.tests }}
 
   from-source:
