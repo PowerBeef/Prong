@@ -1,0 +1,242 @@
+// The emulation side. Runs in a worker (or on the page where workers have no WebGPU).
+// Everything that enters the core goes through lock(): the core may be suspended while it waits
+// for the GPU, and nothing else may call into it during that time.
+function emulatorMain(scope) {
+  let core, gpu, context, audioPort, sent = 0, view = null, chain = Promise.resolve(), running = false, speed = 1, net = null;
+  const pads = new Uint32Array(4);
+  let video = { filter: 'sharp', trim: true, aspect: '4:3' }, size = [640, 480], shown = -1, visible = true;
+  let rumble = 0, fieldRate = 60, lastTime = 0, owed = 0, lockCount = 0, ticks = 0, saveHash = '', raf = 0;
+  let times = [], displayHz = 60, lastRaf = 0, fields = 0, statTime = 0, busyMs = 0, skipped = 0;
+  const post = (message, transfer) => scope.postMessage(message, transfer || []);
+  const lock = work => { const result = chain.then(work); chain = result.catch(() => {}); return result; };
+  const heap = () => core.HEAPU8;
+
+  const saveKinds = ['ram', 'eeprom', 'flash', 'rtc', 'pak1', 'pak2', 'pak3', 'pak4'];
+  function readSaves() {
+    core._web_save_flush(); const saves = {};
+    saveKinds.forEach((name, n) => { const size = core._web_save_size(n); if (size) { const p = core._web_save_data(n) >>> 0; saves[name] = heap().slice(p, p + size); } });
+    return saves;
+  }
+  function writeSaves(saves) {
+    saveKinds.forEach((name, n) => { const data = saves?.[name], size = core._web_save_size(n); if (data && size) heap().set(new Uint8Array(data).subarray(0, size), core._web_save_data(n) >>> 0); });
+    core._web_reload_saves();
+  }
+  const hash = data => { let h = 2166136261; const w = new Uint32Array(data.buffer.slice(data.byteOffset, data.byteOffset + (data.length & ~3))); for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w[i], 16777619); return h >>> 0; };
+  function checkSaves() { // battery saves reach the page as soon as the game has written them
+    const saves = readSaves(), key = Object.entries(saves).filter(([k]) => k != 'rtc').map(([k, v]) => k + hash(v)).join();
+    if (key != saveHash) { if (saveHash && (!net || net.host)) post({ t: 'saves', saves }); saveHash = key; }
+  }
+
+  function pushAudio(silent) {
+    const n = core._web_audio_count(); if (!n || silent || !audioPort) return;
+    const p = core._web_audio() >>> 2, data = core.HEAPF32.slice(p, p + n * 2); audioPort.postMessage(data, [data.buffer]); sent += n;
+  }
+
+  async function field() {
+    core.HEAPU32.set(pads, core._web_pads() >>> 2);
+    const t = performance.now(); await core.run(); busyMs += performance.now() - t; fields++;
+    pushAudio(speed != 1);
+  }
+
+  function present() {
+    if (!context || shown == gpu.frameInfo.serial) return; shown = gpu.frameInfo.serial;
+    gpu.present(context, video);
+  }
+
+  function housekeeping(now) {
+    const r = core._web_rumble(); if (r != rumble) { rumble = r; post({ t: 'rumble', bits: r }); }
+    if (++ticks % 150 == 0) checkSaves();
+    if (ticks % 8 == 0) core.mergeModules(64, lock).catch(e => console.error('merge', e));
+    if (now - statTime > 1000) {
+      const s = gpu.stats; post({ t: 'stat', fps: fields * 1000 / (now - statTime), ms: fields ? busyMs / fields : 0, hz: displayHz, passes: s.passes, readbacks: s.readbacks, skipped, sent, net: net?.status() });
+      s.passes = s.readbacks = 0; statTime = now; fields = 0; busyMs = 0; skipped = 0;
+    }
+  }
+
+  // How many fields to run now. When the display runs at a multiple of the console's rate the two
+  // are locked together, which is smoother than keeping exact time; sound absorbs the difference.
+  function due(now) {
+    const dt = lastRaf ? now - lastRaf : 16.7; lastRaf = now;
+    if (dt > 0 && dt < 100) { times.push(dt); if (times.length > 60) { times.shift(); const sorted = [...times].sort((a, b) => a - b); displayHz = 1000 / sorted[30]; } }
+    const target = fieldRate * speed, ratio = displayHz / target, whole = Math.round(ratio);
+    if (times.length >= 60 && whole >= 1 && Math.abs(ratio - whole) < 0.012 * whole && speed == 1) { owed = 0; if (dt > 1.6 * 1000 / displayHz && dt < 200) lockCount = 0; return lockCount++ % whole == 0 ? 1 : 0; }
+    owed += Math.min(dt, 100) / 1000 * target;
+    const n = Math.min(Math.floor(owed + 1e-3), Math.max(2, Math.ceil(speed))); owed -= n; if (owed > 2 * speed) { skipped += Math.floor(owed); owed = 0; } return n;
+  }
+
+  let pending = false;
+  function tick(now) {
+    if (!running) return; schedule();
+    if (pending) { skipped++; return; } // the previous fields are still running
+    const n = due(now); if (!n) return; pending = true;
+    lock(async () => {
+      if (!running) return;
+      if (net) await net.tick(n); else for (let i = 0; i < n; i++) await field();
+      if (visible) present(); housekeeping(performance.now());
+    }).catch(fail).finally(() => pending = false);
+  }
+  const nextFrame = scope.requestAnimationFrame ? f => scope.requestAnimationFrame(f) : f => setTimeout(() => f(performance.now()), 4);
+  function schedule() { const id = ++raf; nextFrame(t => { if (id == raf) tick(t); }); }
+  function start() { if (running) return; running = true; lastRaf = 0; owed = 0; statTime = performance.now(); fields = 0; busyMs = 0; audioPort?.postMessage('resume'); schedule(); }
+  function stop() { running = false; audioPort?.postMessage('pause'); }
+  function fail(error) { stop(); console.error(error); post({ t: 'error', message: String(error?.message || error) }); }
+
+  async function capture(width = 320) { // a small picture for save states and cartridge labels
+    if (!gpu.frame) return null; const shot = await gpu.capture(), w = width, h = Math.round(width * 3 / 4), out = new Uint8ClampedArray(w * h * 4), x0 = 8, y0 = 4, sw = shot.width - 16, sh = shot.height - 8;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const sx = x0 + (x + 0.5) * sw / w | 0, sy = y0 + (y + 0.5) * sh / h | 0, a = (sy * shot.width + sx) * 4, b = a + 4, o = (y * w + x) * 4;
+      for (let k = 0; k < 3; k++) out[o + k] = shot.data[a + k] + shot.data[b + k] >> 1; out[o + 3] = 255;
+    }
+    return { width: w, height: h, data: out };
+  }
+
+  // ---- netplay: rollback over whatever inputs the page passes in ----
+  const Window = 256;
+  class Net {
+    constructor({ players, me, delay, frame = 0, host, auto }) {
+      this.players = players; this.me = me; this.delay = delay; this.host = host; this.frame = frame; this.base = frame;
+      this.inputs = Array.from({ length: players }, () => new Uint32Array(Window)); this.used = Array.from({ length: players }, () => new Uint32Array(Window));
+      this.confirmed = Array(players).fill(frame + delay - 1); this.acked = Array(players).fill(frame + delay - 1); this.remoteFrame = Array(players).fill(frame); this.heard = Array(players).fill(performance.now());
+      this.rtt = Array(players).fill(0); this.advantage = 0; this.gone = Array(players).fill(false); this.rollbackTo = Infinity; this.maxPrediction = 7; this.cost = 4;
+      this.sums = new Map(); this.theirs = new Map(); this.waiting = 0; this.rolled = 0; this.stalls = 0; this.hold = 0; this.echo = Array(players).fill([0, 0]); this.paused = false;
+      this.started = frame - 1; this.auto = auto; this.late = Array(players).fill(0); this.near = Array(players).fill(0); this.ask = Array(players).fill(delay); this.asked = Array(players).fill(delay); this.beat = 0;
+      core._web_rollback(1);
+    }
+    others() { return [...Array(this.players).keys()].filter(p => p != this.me && !this.gone[p]); }
+    status() { return { frame: this.frame, delay: this.delay, rtt: this.rtt, rolled: this.rolled, stalls: this.stalls, advantage: this.advantage, waiting: this.waiting }; }
+    minConfirmed() { let m = Infinity; for (const p of this.others()) m = Math.min(m, this.confirmed[p]); return m == Infinity ? this.frame + 1000 : m; }
+
+    send() {
+      const last = this.confirmed[this.me], now = performance.now() >>> 0;
+      for (const p of this.others()) {
+        const first = Math.max(this.acked[p] + 1, last - 60), count = Math.max(0, last - first + 1), d = new DataView(new ArrayBuffer(28 + count * 4));
+        d.setUint8(0, 1); d.setUint8(1, this.me); d.setUint32(2, this.frame); d.setUint32(6, this.confirmed[p] + 1); d.setUint32(10, first); d.setUint8(14, count); d.setUint32(15, now); d.setUint32(19, this.echo[p][0]); d.setUint32(23, this.echo[p][0] ? now - this.echo[p][1] : 0);
+        d.setUint8(27, this.ask[p]); for (let i = 0; i < count; i++) d.setUint32(28 + i * 4, this.inputs[this.me][(first + i) % Window]);
+        post({ t: 'net', to: p, data: d.buffer, fast: true }, [d.buffer]);
+      }
+    }
+
+    receive(from, buffer) {
+      const d = new DataView(buffer); if (d.getUint8(0) != 1 || from == this.me || !(from < this.players)) return; const now = performance.now() >>> 0;
+      this.heard[from] = now; this.remoteFrame[from] = Math.max(this.remoteFrame[from], d.getUint32(2)); this.acked[from] = Math.max(this.acked[from], d.getUint32(6) - 1);
+      this.echo[from] = [d.getUint32(15), now]; const back = d.getUint32(19); if (back) { const rtt = Math.max(1, now - back - d.getUint32(23)); this.rtt[from] = this.rtt[from] ? this.rtt[from] * 0.9 + rtt * 0.1 : rtt; }
+      this.asked[from] = d.getUint8(27); const first = d.getUint32(10), count = d.getUint8(14);
+      for (let i = 0; i < count; i++) {
+        const f = first + i; if (f != this.confirmed[from] + 1) continue; const v = d.getUint32(28 + i * 4);
+        this.inputs[from][f % Window] = v; this.confirmed[from] = f; if (f <= this.started && this.used[from][f % Window] != v) this.rollbackTo = Math.min(this.rollbackTo, f);
+      }
+    }
+
+    inputFor(p, f) { return f <= this.confirmed[p] ? (f < this.base + this.delay && f > this.confirmed[p] - Window ? this.inputs[p][f % Window] : this.inputs[p][f % Window]) : this.gone[p] ? 0 : this.inputs[p][this.confirmed[p] % Window]; }
+
+    async simulate(f, fresh) {
+      if (fresh) await core.snapshot(f);
+      if (f % 60 == 0) this.sums.set(f, core._web_checksum(0) >>> 0);
+      const words = core._web_pads() >>> 2; for (let p = 0; p < 4; p++) { const v = p < this.players ? this.inputFor(p, f) : 0; if (p < this.players) this.used[p][f % Window] = v; core.HEAPU32[words + p] = v; }
+      this.started = Math.max(this.started, f); // from here on an input that comes in for this frame has to be corrected, even while it runs
+      const t = performance.now(); await core.run(); const ms = performance.now() - t; this.cost = this.cost * 0.95 + ms * 0.05; busyMs += ms;
+    }
+
+    // A guess costs a slow phone more than a fast one. Everybody tells the others how early their input should
+    // set out, so that it needs only as much guessing here as this device can take. The delay is each player's own.
+    adapt() {
+      const comfort = Math.min(this.limit(), Math.max(1, Math.min(4, Math.floor(6 / this.cost)))); // about 6 ms of corrections per field
+      for (const p of this.others()) { const l = this.frame - this.confirmed[p]; if (l > comfort) this.late[p]++; else if (l > comfort - 1) this.near[p]++; }
+      if (++this.beat % 90) return; // now and then a late packet is fine, a steady share of them is not
+      for (const p of this.others()) { if (this.late[p] > 22) this.ask[p] = Math.min(6, this.ask[p] + 1); else if (this.late[p] < 5 && this.near[p] < 20) this.ask[p] = Math.max(1, this.ask[p] - 1); this.late[p] = this.near[p] = 0; }
+      if (this.auto && this.others().length) { const want = Math.max(...this.others().map(p => this.asked[p])); if (want) this.delay += Math.sign(want - this.delay); }
+    }
+    limit() { return Math.min(this.maxPrediction, Math.max(1, Math.floor((1000 / fieldRate - 2) / Math.max(0.5, this.cost)) - 1)); }
+
+    async tick(n) {
+      if (this.paused) { this.send(); return; }
+      for (let i = 0; i < n; i++) {
+        // the local controller takes effect "delay" frames from now, everywhere
+        while (this.confirmed[this.me] < this.frame + this.delay) this.inputs[this.me][++this.confirmed[this.me] % Window] = pads[0];
+        this.send();
+        if (this.rollbackTo < this.frame) {
+          const from = this.rollbackTo; this.rollbackTo = Infinity;
+          if (!await core.restore(from)) { post({ t: 'desync', frame: this.frame, reason: 'log' }); this.paused = true; return; }
+          core._web_show(0); for (let f = from; f < this.frame; f++) { await this.simulate(f, f > from); core._web_audio_count(); } core._web_show(1); this.rolled += this.frame - from;
+        }
+        this.compare();
+        const known = this.minConfirmed(), limit = this.limit(); this.adapt();
+        if (this.frame - known > limit) { this.stalls++; this.waiting = known; const silent = this.others().filter(p => performance.now() - this.heard[p] > 1500); if (silent.length != this.silent) post({ t: 'waiting', players: silent }); this.silent = silent.length; return; }
+        if (this.silent) { this.silent = 0; post({ t: 'waiting', players: [] }); } this.waiting = 0;
+        // whoever is ahead waits now and then, so that both sides carry the same share of prediction
+        let ahead = -Infinity; for (const p of this.others()) ahead = Math.max(ahead, this.frame - (this.remoteFrame[p] + (this.rtt[p] / 2 + performance.now() - this.heard[p]) * fieldRate / 1000));
+        if (ahead > -Infinity) this.advantage = this.advantage * 0.95 + ahead * 0.05;
+        if (this.advantage > 1 && ++this.hold > 12) { this.hold = 0; this.advantage -= 0.5; return; }
+        await this.simulate(this.frame, true); this.frame++; fields++; pushAudio(false);
+      }
+    }
+
+    compare() {
+      const known = this.minConfirmed();
+      for (const [f, sum] of this.sums) {
+        if (f > known || f >= this.frame) continue;
+        if (!this.reported || f > this.reported) { this.reported = f; const d = new DataView(new ArrayBuffer(9)); d.setUint8(0, 2); d.setUint32(1, f); d.setUint32(5, sum); for (const p of this.others()) post({ t: 'net', to: p, data: d.buffer.slice(0) }); }
+        for (const p of this.others()) { const other = this.theirs.get(p + ':' + f); if (other !== undefined) { this.theirs.delete(p + ':' + f); if (other != sum) { post({ t: 'desync', frame: f, reason: 'checksum' }); } else this.agreed = f; } }
+        if (f < known - 600) this.sums.delete(f);
+      }
+    }
+    checksum(from, buffer) { const d = new DataView(buffer); this.theirs.set(from + ':' + d.getUint32(1), d.getUint32(5)); }
+  }
+
+  const calls = {
+    async init(m) {
+      gpu = await N64GPU.create(scope.navigator?.gpu, m.shaders);
+      gpu.onlost = info => fail(new Error('The graphics device was lost: ' + info.message));
+      if (m.canvas) { view = m.canvas; context = view.getContext('webgpu'); context.configure({ device: gpu.device, format: scope.navigator.gpu.getPreferredCanvasFormat(), alphaMode: 'opaque' }); await gpu.initPresent(scope.navigator.gpu.getPreferredCanvasFormat()); }
+      audioPort = m.audioPort || null;
+      core = await startCore(N64Core, { wasmBinary: m.wasm, print() {}, printErr: s => console.warn(s), noJSPI: m.noJSPI }, gpu);
+      const info = gpu.adapter.info || {}; return { jspi: core.jspi, gpu: [info.vendor, info.architecture, info.description].filter(Boolean).join(' ') };
+    },
+    async load(m) {
+      const rom = new Uint8Array(m.rom); heap().set(rom, core._web_rom(rom.length) >>> 0);
+      const code = core._web_load(m.region || 0, m.expansion === false ? 0 : 1); if (code) throw new Error('This file does not look like a Nintendo 64 cartridge.');
+      net = null; core._web_rollback(0); core._web_clock(m.clock ?? Math.floor(Date.now() / 1000) - new Date().getTimezoneOffset() * 60);
+      for (let p = 0; p < 4; p++) core._web_port(p, m.ports?.[p] ?? (p == 0 ? 1 : 0));
+      if (m.saves) writeSaves(m.saves); core._web_recompiler(1); core._web_power(); saveHash = ''; checkSaves(); gpu.blank(); shown = -1;
+      const info = core._web_game_info(); fieldRate = (m.region ? m.region == 2 : info & 4) ? 50 : 59.94; times = [];
+      if (m.state) await calls.loadState({ data: m.state });
+      return { title: core.UTF8ToString(core._web_title()).trim(), id: core.UTF8ToString(core._web_game_id()), pak: !!(info & 1), rumble: !!(info & 2), pal: fieldRate == 50 };
+    },
+    start() { start(); }, stop() { stop(); return chain; },
+    async reset() { core._web_power(); shown = -1; },
+    speed(m) { speed = m.value; audioPort?.postMessage('flush'); }, video(m) { Object.assign(video, m.value); shown = -1; if (!running) present(); },
+    size(m) { size = m.value; if (view) { view.width = size[0]; view.height = size[1]; shown = -1; if (gpu?.frame) present(); } },
+    ports(m) { for (let p = 0; p < 4; p++) core._web_port(p, m.value[p]); },
+    saves() { return readSaves(); },
+    async setSaves(m) { writeSaves(m.saves); core._web_power(); saveHash = ''; },
+    async saveState() { const n = await core.state_save(), p = core._web_state_data(0) >>> 0; return { data: await squeeze(heap().slice(p, p + n)), shot: await capture() }; },
+    async loadState(m) { const data = await expand(m.data); heap().set(data, core._web_state_data(data.length) >>> 0); const r = await core.state_load(); if (r) throw new Error(r == 2 ? 'This save state is from another version or another memory setting.' : 'This save state is damaged.'); core._web_recompiler(1); shown = -1; if (gpu.frame && !running) present(); },
+    shot(m) { return capture(m.width); },
+    sound(m) { audioPort = m.port; if (running) audioPort.postMessage('resume'); },
+    netStart(m) { net = new Net(m); audioPort?.postMessage('flush'); }, netStop() { net = null; core._web_rollback(0); },
+    netDelay(m) { if (net) net.maxPrediction = m.prediction; },
+    netGone(m) { if (net) net.gone[m.player] = true; }, netPause(m) { if (net) net.paused = m.value; },
+    netFrame() { return net ? net.frame : 0; },
+    netChecksum() { return core._web_checksum(0) >>> 0; },
+  };
+  // These may not wait for the core: they carry live input.
+  const instant = {
+    pad(m) { pads[m.i] = m.v; }, net(m) { if (!net) return; const kind = new Uint8Array(m.data)[0]; if (kind == 1) net.receive(m.from, m.data); else if (kind == 2) net.checksum(m.from, m.data); }, visible(m) { visible = m.value; },
+  };
+  // Plain memory only: Safari on iPhone can fail to read back a Blob made here.
+  const joined = (parts, n) => { const all = new Uint8Array(n); let at = 0; for (const p of parts) { const b = p instanceof Uint8Array ? p : new Uint8Array(p); all.set(b, at); at += b.length; } return all; };
+  async function through(data, stream) {
+    const w = stream.writable.getWriter(), r = stream.readable.getReader(), parts = []; let n = 0;
+    const feed = (async () => { for (let i = 0; i < data.length; i += 262144) await w.write(data.slice(i, i + 262144)); await w.close(); })(); feed.catch(() => {});
+    for (;;) { const { done, value } = await r.read(); if (done) break; parts.push(value); n += value.length; }
+    await feed; return joined(parts, n);
+  }
+  const squeeze = data => through(data, new CompressionStream('gzip'));
+  const expand = data => through(data, new DecompressionStream('gzip'));
+
+  return async message => {
+    const m = message; if (instant[m.t]) return instant[m.t](m);
+    try { const r = m.t == 'init' || m.t == 'stop' ? await calls[m.t](m) : await lock(() => calls[m.t](m)); post({ t: 'reply', id: m.id, r }); }
+    catch (error) { console.error(m.t, error); post({ t: 'reply', id: m.id, e: String(error?.message || error) }); }
+  };
+}

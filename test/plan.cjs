@@ -1,0 +1,27 @@
+// every device, both ways round: nothing may overlap, leave the screen, sit under a cutout, or (on phones) cover the picture
+const { planLayout } = require('../app/layout.js');
+const I = (t, r, b, l) => ({ top: t, right: r, bottom: b, left: l });
+const D = [ // name, w, h, insets upright, insets on its side, cutout type
+  ['iPhone SE 3', 375, 667, I(0,0,0,0), I(0,0,0,0)], ['iPhone 13 mini', 375, 812, I(50,0,34,0), I(0,50,21,50), 'notch'], ['iPhone 14', 390, 844, I(47,0,34,0), I(0,47,21,47), 'notch'],
+  ['iPhone 15/16', 393, 852, I(59,0,34,0), I(0,59,21,59), 'island'], ['iPhone 17 / Pro', 402, 874, I(62,0,34,0), I(0,62,21,62), 'island'], ['iPhone Air', 420, 912, I(68,0,34,0), I(0,68,21,68), 'island'], ['iPhone 15 Plus', 430, 932, I(59,0,34,0), I(0,59,21,59), 'island'], ['iPhone 17 Pro Max', 440, 956, I(62,0,34,0), I(0,62,21,62), 'island'],
+  ['Galaxy S24/S25', 360, 780, I(30,0,0,0), I(0,0,0,30), 'hole'], ['Galaxy S25+ (dense)', 384, 832, I(32,0,0,0), I(0,0,0,32), 'hole'], ['Galaxy S25 Ultra', 412, 891, I(32,0,0,0), I(0,0,0,32), 'hole'], ['Pixel 9', 412, 923, I(48,0,24,0), I(0,0,24,48), 'hole'], ['Galaxy A / 20:9', 360, 800, I(0,0,0,0), I(0,0,0,0)],
+  ['Flip 6 open', 360, 880, I(30,0,0,0), I(0,0,0,30), 'hole'], ['Flip 7 open', 412, 960, I(32,0,0,0), I(0,0,0,32), 'hole'], ['Fold 5/6 cover', 344, 836, I(30,0,0,0), I(0,0,0,30), 'hole'], ['Fold 7 cover', 360, 840, I(30,0,0,0), I(0,0,0,30), 'hole'], ['Fold inner (older)', 673, 841, I(0,0,0,0), I(0,0,0,0)], ['Fold 7 inner', 749, 832, I(30,0,0,0), I(0,0,0,0)], ['Fold inner (large)', 768, 884, I(0,0,0,0), I(0,0,0,0)],
+  ['iPad mini', 744, 1133, I(24,0,20,0), I(24,0,20,0)], ['iPad 11', 820, 1180, I(24,0,20,0), I(24,0,20,0)], ['iPad Pro 13', 1032, 1376, I(24,0,20,0), I(24,0,20,0)], ['Tab S9', 800, 1280, I(0,0,0,0), I(0,0,0,0)] ];
+// the same phones in a browser with its bars showing: w x h upright, w x h on its side
+const B = [['iPhone SE Safari', 375, 553, 667, 325], ['iPhone 15 Safari', 393, 659, 852, 343, 59], ['iPhone 17 Pro Safari', 402, 678, 874, 352, 62], ['Pro Max Safari', 440, 760, 956, 390, 62], ['S24 Chrome', 360, 648, 780, 304], ['S25 Ultra Chrome', 412, 760, 892, 350], ['Pixel Chrome', 412, 784, 892, 340], ['Fold cover Chrome', 344, 700, 836, 280], ['Fold inner Chrome', 768, 760, 884, 640]];
+const cases = []; for (const [n, w, h, up, side, cut] of D) { cases.push({ n, w, h, inset: up, cut: 'none', kind: cut }); if (cut == 'island' || cut == 'notch') for (const c of ['left', 'right']) cases.push({ n: `${n} side, cutout ${c}`, w: h, h: w, inset: side, cut: c, kind: cut }); else cases.push({ n: n + ' side', w: h, h: w, inset: side, cut: cut ? 'left' : 'none', kind: cut }); }
+for (const [n, w, h, w2, h2, i] of B) { cases.push({ n, w, h, inset: {}, cut: 'none' }); cases.push({ n: n + ' side', w: w2, h: h2, inset: i ? I(0, i, 0, i) : {}, cut: i ? 'left' : 'none', kind: i ? 'island' : null }); }
+const round = new Set(['stick', 'a', 'b', 'z', 'c', 'pad']);
+const shapes = p => { const o = []; for (const [n, q] of Object.entries(p.spots)) { const c = (x, y, r, m = n) => o.push({ n: m, x, y, r, w: 0, h: 0 }), R = q.w / 2;
+  if (n == 'pad') { for (const [w, h] of [[q.w, q.w * 0.37], [q.w * 0.37, q.w]]) o.push({ n, x: q.x, y: q.y, r: 0, w, h }); } else if (n == 'c') { const f = 0.344, off = R * (1 - f); c(q.x, q.y - off, R * f, 'cu'); c(q.x, q.y + off, R * f, 'cd'); c(q.x - off, q.y, R * f, 'cl'); c(q.x + off, q.y, R * f, 'cr'); }
+  else if (round.has(n) || q.w == q.h) c(q.x, q.y, R); else { const r = q.h / 2; o.push({ n, x: q.x, y: q.y, r, w: q.w - 2 * r, h: 0 }); } } return o; };
+const gapOf = (a, b) => Math.hypot(Math.max(0, Math.abs(a.x - b.x) - (a.w + b.w) / 2), Math.max(0, Math.abs(a.y - b.y) - (a.h + b.h) / 2)) - a.r - b.r;
+const box = s => [s.x - s.w / 2 - s.r, s.y - s.h / 2 - s.r, s.x + s.w / 2 + s.r, s.y + s.h / 2 + s.r];
+let bad = 0; if (require.main == module) { for (const c of cases) { const p = planLayout(c), S = shapes(p), notes = []; let min = [99, '']; const phone = Math.min(c.w, c.h) < 500;
+  for (let i = 0; i < S.length; i++) { for (let j = i + 1; j < S.length; j++) { if (S[i].n == S[j].n) continue; const g = gapOf(S[i], S[j]); if (g < min[0]) min = [g, S[i].n + '-' + S[j].n]; }
+    const [x0, y0, x1, y1] = box(S[i]); if (x0 < -0.5 || y0 < -0.5 || x1 > c.w + 0.5 || y1 > c.h - (p.deck ? c.inset.bottom || 0 : 0) + 0.5) notes.push(S[i].n + ' off screen'); const q = p.picture; if (x1 > q.x + 0.5 && x0 < q.x + q.w - 0.5 && y1 > q.y + 0.5 && y0 < q.y + q.h - 0.5 && !p.over) notes.push(S[i].n + ' on the picture');
+    if (c.kind && !p.deck && c.cut != 'none') { const d = c.kind == 'island' ? 48 : c.kind == 'notch' ? 33 : 30, half = c.kind == 'island' ? 63 : c.kind == 'notch' ? 100 : 20, cx = c.cut == 'left' ? d / 2 : c.w - d / 2; if (gapOf(S[i], { x: cx, y: c.h / 2, w: d, h: 2 * half, r: 0 }) < 0) notes.push(S[i].n + ' under the cutout'); } }
+  if (min[0] < 4) notes.push('tight ' + min[1]); if (notes.length) bad++;
+  console.log(`${c.n.padEnd(36)} ${(c.w + 'x' + c.h).padEnd(10)} ${p.mode.padEnd(5)} u ${p.u.toFixed(2)} A ${p.spots.a.w.toFixed(0)} C ${(p.spots.c.w * 0.344).toFixed(0)} pic ${p.picture.w.toFixed(0)}x${p.picture.h.toFixed(0)}@${p.picture.x.toFixed(0)},${p.picture.y.toFixed(0)} ${p.over ? 'OVER ' : ''}gap ${min[0].toFixed(0)} ${min[1]} ${notes.length ? '<<< ' + [...new Set(notes)].join(', ') : ''}`); }
+console.log(bad, 'with remarks of', cases.length); }
+module.exports = { cases };

@@ -1,0 +1,18 @@
+node_modules/
+/ares/
+core/out/obj/
+core/out-*/
+core/rdp/out/*.spv
+core/rdp/out/*.wgsl
+test/out/
+demo/*.o
+demo/*.elf
+demo/*.bin
+demo/unbounded.ttf
+__pycache__/
+.DS_Store
+# Cartridge files never belong in here. The one exception is the project's own demo game.
+*.z64
+*.n64
+*.v64
+!demo/bumper.z64

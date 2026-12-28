@@ -1,0 +1,16 @@
+// the player on many screens, without the engine: gallery.cjs out.png [filter] [columns]
+const L = require('./lib.cjs'), { cases } = require('./plan.cjs'), fs = require('fs');
+(async () => {
+  const [out = L.out + '/gallery.png', filter = '', cols = 5, extra = ''] = process.argv.slice(2), s = await L.serve(), b = await L.launch(), list = cases.filter(c => new RegExp(filter).test(c.n)), shots = [];
+  let pic = L.out + '/demo.png'; if (!fs.existsSync(pic)) { const p = await b.newPage(); await p.goto('http://localhost:8123/'); await p.click('#play'); await p.waitForFunction(() => Player.running && Player.stat, null, { timeout: 60000 }); await p.waitForTimeout(6000); const d = await p.evaluate(async () => { const s = await Engine.call('shot'), c = document.createElement('canvas'); c.width = s.width; c.height = s.height; c.getContext('2d').putImageData(new ImageData(s.data, s.width, s.height), 0, 0); return c.toDataURL(); }); fs.writeFileSync(pic, Buffer.from(d.split(',')[1], 'base64')); await p.close(); }
+  const image = 'data:image/png;base64,' + fs.readFileSync(pic).toString('base64');
+  for (const c of list) {
+    const x = await b.newContext({ viewport: { width: c.w, height: c.h }, deviceScaleFactor: 1.5, hasTouch: true, isMobile: true }), p = await x.newPage(); L.watch(p, c.n); await p.goto('http://localhost:8123/');
+    const cdp = await x.newCDPSession(p), i = c.inset; await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: i.top || 0, right: i.right || 0, bottom: i.bottom || 0, left: i.left || 0 } });
+    await p.evaluate(([c, image, extra]) => { document.fonts.load('600 16px Unbounded'); cutoutSide = () => c.cut; if (extra) eval(extra); $('library').hidden = true; $('player').hidden = false; showPads(); if (extra.includes('pad:1')) $('player').classList.add('pad'); arrange();
+      const im = new Image(); im.src = image; im.style.cssText = 'position:absolute;inset:0;width:100%;height:100%'; $('stage').append(im); const k = document.createElement('div'), up = c.h > c.w, sz = c.kind == 'island' ? [37, 126, 11] : c.kind == 'notch' ? [33, 200, 0] : [20, 20, 9];
+      if (c.kind && (up ? c.inset.top : c.cut != 'none')) { const [d, l, o] = sz; k.style.cssText = 'position:fixed;z-index:99;background:#000;outline:1px solid #555;border-radius:20px;' + (up ? `left:${(c.w - l) / 2}px;top:${o}px;width:${l}px;height:${d}px` : `${c.cut}:${o}px;top:${(c.h - l) / 2}px;width:${d}px;height:${l}px`); document.body.append(k); } return im.decode(); }, [c, image, extra]);
+    await p.waitForTimeout(150); shots.push({ n: `${c.n} ${c.w}x${c.h}`, w: c.w, h: c.h, data: (await p.screenshot()).toString('base64') }); await x.close();
+  }
+  const p = await b.newPage({ viewport: { width: 1600, height: 900 } }); const tall = shots.every(s => s.h > s.w); await p.setContent(`<body style="margin:12px;background:#777;font:13px sans-serif;color:#fff;display:grid;grid-template-columns:repeat(${cols},1fr);gap:12px;align-items:start">${shots.map(s => `<div>${s.n}<br><img src="data:image/png;base64,${s.data}" style="width:100%;border-radius:${s.w < s.h ? 5 : 3}%"></div>`).join('')}`); await p.waitForTimeout(300); await p.screenshot({ path: out, fullPage: true }); await b.close(); s.close();
+})().catch(e => { console.log(String(e.stack).slice(0, 900)); process.exit(1); });

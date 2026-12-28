@@ -1,0 +1,2 @@
+const { Aedes } = require('aedes'), http = require('http'), { WebSocketServer, createWebSocketStream } = require('ws');
+exports.start = async port => { const a = Aedes.createBroker ? await Aedes.createBroker() : new Aedes(), s = http.createServer(), w = new WebSocketServer({ server: s, handleProtocols: p => p.has('mqtt') ? 'mqtt' : false }); w.on('connection', (c, q) => a.handle(createWebSocketStream(c), q)); await new Promise(r => s.listen(port, r)); a.on('clientError', (c, e) => console.log('broker', e.message)); return { close() { w.close(); s.close(); a.close(); } }; };

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=overlays-content">
+<title>Prong</title>
+<meta name="claude:search" content="Prong plays Nintendo 64 cartridge files in the browser. Shelf of cartridges with a dark glass look, touch controls laid out like the original pad, controller support, save states and online rooms for two to four players. Includes a small original game, Bumper Stars. An emulator and retro game player.">
+<meta name="description" content="Plays Nintendo 64 cartridge files in the browser, with touch controls, controllers and online play.">
+<meta name="theme-color" content="#14151c">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Prong"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<!--icons-->
+<style>/*fonts*/</style>
+<style>/*style*/</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="cb" x1="0" y1="0" x2=".3" y2="1"><stop stop-color="#fff" stop-opacity=".42"/><stop offset=".4" stop-color="#d5d9ee" stop-opacity=".2"/><stop offset="1" stop-color="#aab0cc" stop-opacity=".16"/></linearGradient><linearGradient id="cr" x1="0" y1="0" x2=".6" y2="1"><stop stop-color="#fff" stop-opacity=".95"/><stop offset=".35" stop-color="#fff" stop-opacity=".2"/><stop offset=".75" stop-color="#fff" stop-opacity=".1"/><stop offset="1" stop-color="#fff" stop-opacity=".5"/></linearGradient><linearGradient id="cs" x1="0" y1="0" x2=".55" y2="1"><stop stop-color="#fff" stop-opacity=".34"/><stop offset=".42" stop-color="#fff" stop-opacity=".05"/><stop offset=".43" stop-color="#fff" stop-opacity="0"/></linearGradient><linearGradient id="ct" x1="0" y1="0" x2="0" y2="1"><stop offset=".35" stop-opacity="0"/><stop offset="1" stop-opacity=".62"/></linearGradient></defs></svg>
+<main id="library">
+  <canvas id="ambient" width="24" height="18" aria-hidden="true"></canvas>
+  <header>
+    <h1><!--logo--></h1>
+    <button id="openSettings" class="plain" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h9m5 0h2M4 17h2m5 0h9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/><circle cx="15.5" cy="7" r="2.6" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="8.5" cy="17" r="2.6" fill="none" stroke="currentColor" stroke-width="2.4"/></svg></button>
+  </header>
+  <section id="slot"></section>
+  <section id="shelf" aria-label="Your cartridges"></section>
+  <footer>
+    <button id="addGame">Add cartridge</button><button id="playTogether" class="accent join">Play together</button>
+    <input id="file" type="file" multiple hidden>
+  </footer>
+</main>
+
+<main id="player" hidden>
+  <div id="stage"><canvas id="screen" width="640" height="480"></canvas><div id="hint" role="status"></div></div>
+  <div id="deck"></div>
+  <div id="touch"></div>
+  <div id="top"><button id="openMenu" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button><button id="fast" aria-pressed="false" aria-label="Fast forward"><svg viewBox="0 0 24 24"><path d="M4 6l8 6-8 6zM13 6l8 6-8 6z" fill="currentColor"/></svg></button><span id="link"></span></div>
+  <div id="edit" hidden><p>Drag a control to move it.</p><button data-do="smaller">Smaller</button><button data-do="larger">Larger</button><button data-do="reset">Reset</button><button data-do="done" class="accent">Done</button></div>
+</main>
+
+<dialog id="sheet"><form method="dialog"><header><h2 tabindex="-1"></h2><button class="plain" value="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button></header></form><div id="sheetBody"></div></dialog>
+<div id="toast" role="status" popover="manual"></div>
+<!--script-->
+</body>
+</html>
