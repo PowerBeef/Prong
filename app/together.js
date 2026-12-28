@@ -99,6 +99,7 @@ const Net = {
       expansion: settings.expansion,
       state: !!data,
       session: randomId(),
+      round: (this.round = ((this.round || 0) + 1) & 255),
       engine: Build.engine,
     });
     for (const p of live) {
@@ -147,6 +148,7 @@ const Net = {
     await Engine.call('netStart', {
       players: setup.order.length,
       me: setup.order.indexOf(this.room.id),
+      round: setup.round,
       delay: settings.delay == 'auto' ? setup.delay : +settings.delay,
       auto: settings.delay == 'auto',
       host: this.room.host,
@@ -170,6 +172,7 @@ const Net = {
     if (m.k == 'start') {
       this.setup = m;
       this.order = m.order;
+      this.round = m.round; // whoever becomes the host goes on counting
       this.pending = {};
       if (m.engine != Build.engine) {
         this.setup = null;

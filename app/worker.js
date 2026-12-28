@@ -316,9 +316,10 @@ function emulatorMain(scope) {
   // ---- netplay: rollback over whatever inputs the page passes in ----
   const Window = 256;
   class Net {
-    constructor({ players, me, delay, frame = 0, host, auto }) {
+    constructor({ players, me, delay, frame = 0, host, auto, round = 0 }) {
       this.players = players;
       this.me = me;
+      this.round = round; // counts how often the host has started everyone: packets of the time before may still arrive
       this.delay = delay;
       this.host = host;
       this.frame = frame;
@@ -380,7 +381,7 @@ function emulatorMain(scope) {
           count = Math.max(0, last - first + 1),
           d = new DataView(new ArrayBuffer(28 + count * 4));
         d.setUint8(0, 1);
-        d.setUint8(1, this.me);
+        d.setUint8(1, this.round);
         d.setUint32(2, this.frame);
         d.setUint32(6, this.confirmed[p] + 1);
         d.setUint32(10, first);
@@ -396,7 +397,7 @@ function emulatorMain(scope) {
 
     receive(from, buffer) {
       const d = new DataView(buffer);
-      if (d.getUint8(0) != 1 || from == this.me || !(from < this.players)) return;
+      if (d.getUint8(1) != this.round || from == this.me || !(from < this.players)) return;
       const now = performance.now() >>> 0;
       this.heard[from] = now;
       this.remoteFrame[from] = Math.max(this.remoteFrame[from], d.getUint32(2));
@@ -542,10 +543,11 @@ function emulatorMain(scope) {
         if (f > known || f >= this.frame) continue;
         if (!this.reported || f > this.reported) {
           this.reported = f;
-          const d = new DataView(new ArrayBuffer(9));
+          const d = new DataView(new ArrayBuffer(10));
           d.setUint8(0, 2);
-          d.setUint32(1, f);
-          d.setUint32(5, sum);
+          d.setUint8(1, this.round);
+          d.setUint32(2, f);
+          d.setUint32(6, sum);
           for (const p of this.others()) post({ t: 'net', to: p, data: d.buffer.slice(0) });
         }
         for (const p of this.others()) {
@@ -562,7 +564,7 @@ function emulatorMain(scope) {
     }
     checksum(from, buffer) {
       const d = new DataView(buffer);
-      this.theirs.set(from + ':' + d.getUint32(1), d.getUint32(5));
+      if (d.getUint8(1) == this.round) this.theirs.set(from + ':' + d.getUint32(2), d.getUint32(6));
     }
   }
 
