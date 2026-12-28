@@ -81,6 +81,7 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 |---|---|
 | `lint`, `packed` | Unused and undefined names. `dist/` and `docs/` belong to their sources |
 | `core/check` | The one-minute check: the console's memory at six points, and the work a field takes. It fails when a count grows by more than 5 % |
+| `pace` | The right number of the console's fields at every refresh of the display, and making up for delays |
 | `core/programs` | 170 processor programs by PeterLemon, by the PASS and FAIL on their screens. `programs.json` lists what doesn't pass yet |
 | `core/state`, `rollback`, `ports`, `lost` | Kept moments, going back in time, controllers, a graphics device that goes away |
 | `failures` | Broken graphics, engines, moments and storage. Nothing good may be lost |
@@ -96,7 +97,7 @@ The core tests need Node 24 with `--experimental-wasm-jspi` for the way that pho
 
 - The renderer gives the same bits as paraLLEl-RDP in all 127 RDP test programs, and in the six games compared from power-on.
 - Going back and running again, as online play does, gives the same result in those games, down to the byte.
-- Of 170 programs that test the processor and the RSP, 144 give the right result. Of the others, 14 stay black, because Prong's start-up doesn't set two registers, six use reserved RSP instructions that no known game does, and the rest are timing tests or read values that the start-up leaves. Some instruction loops run about 9 % too fast.
+- Of 170 programs that test the processor and the RSP, 146 give the right result. Of the others, 16 compare registers with what one particular console showed after power-on, six use reserved RSP instructions that no known game does, and two want timing that is exact to the cycle. On those two, the middle error is 0.7 % for whole numbers and 1.6 % for floating point.
 
 ## Licence and credits
 

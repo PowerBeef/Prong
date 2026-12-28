@@ -110,15 +110,12 @@ struct sljit_compiler {
   struct Item { uint8_t kind; int type; int target; uint32_t begin, end; };  // 0 code, 1 label, 2 jump
   std::vector<uint8_t> code;
   std::vector<Item> items;
-  std::vector<sljit_label*> labels;
-  std::vector<sljit_jump*> jumps;
-  std::vector<int> jumpTarget;
+  std::vector<int> jumpTarget;  // of each jump: the number of its label
+  int labels = 0;
   uint32_t args[3];           // the three arguments are fixed addresses, so they are folded into the code
   int owner = 0;
   int inexact = 0, weird = 0;   // when set, float instructions also leave status bits in R3
   uint32_t segment = 0;
-  bool reachable = true;
-  ~sljit_compiler() { for(auto p : labels) delete p; for(auto p : jumps) delete p; }
 };
 sljit_compiler* sljit_create_compiler(void*);
 void sljit_free_compiler(sljit_compiler*);

@@ -62,6 +62,8 @@ static auto bootWithoutFirmware() -> void {
   bus.write<Word>(0x04600014, h & 255, t, RBusDevice::ARES_JIT); bus.write<Word>(0x04600018, h >> 8 & 255, t, RBusDevice::ARES_JIT);
   bus.write<Word>(0x0460001c, h >> 16 & 15, t, RBusDevice::ARES_JIT); bus.write<Word>(0x04600020, h >> 20 & 3, t, RBusDevice::ARES_JIT);
   auto& cause = cpu.scc.cause; cause.exceptionCode = 31; cause.coprocessorError = 3; cause.branchDelay = 1;  // as after power-on
+  cpu.setControlRegister(12, 0x34000000); cpu.setControlRegister(16, 0x0006e463);  // the boot ROM starts with these two
+  pi.io.readLength = 0x7f;  // what a console shows before the first transfer
   cpu.pipeline.setPc(0xffffffffa4000040ull);
 }
 
@@ -162,6 +164,7 @@ API void web_flush() { rdp_flush_web(); }  // hands all pending drawing to the G
 API u8* web_page_owner() { return ares::Nintendo64::RDRAM::Writable::pageOwner; }
 #endif
 API void web_jit_reset() { using namespace ares::Nintendo64; cpu.recompiler.allocator.release(); cpu.recompiler.reset(); rsp.recompiler.reset(); }
+API void web_idle(bool skip) { ares::Nintendo64::cpu.recompiler.skipIdle = skip; }  // for tests: idle loops are run or skipped
 API void web_recompiler(bool on) { option("Recompiler", on ? "true" : "false"); }
 namespace ares::Nintendo64 { extern s64 webClock; }
 API void web_clock(double seconds) { webClock = seconds; }  // local time, set by the page

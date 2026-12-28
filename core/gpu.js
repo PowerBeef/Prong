@@ -51,6 +51,9 @@ class N64GPU {
     this.device = device;
     this.queue = device.queue;
     this.encoder = this.compute = this.frame = this.frameView = this.presentGroup = this.undo = this.undoTmem = null;
+    this.waiting = this.sealed = this.tables = false;
+    for (const copy of this.copies || []) copy.here = true; // without data
+    this.copies = [];
     this.early = [];
     try {
       old?.destroy();
@@ -189,11 +192,44 @@ class N64GPU {
     [this.pTmem, this.pSpan, this.pBin, this.pShade, this.pFilter, this.pScale] = all;
   }
 
+  // Work is recorded into one encoder. What draws is waiting for its data until submit() hands that over; then it is sealed,
+  // because the next data goes to the same place. It leaves with send(), at the latest when more is drawn: copies the console
+  // wants back and the picture for the screen can still go along.
   begin() {
+    if (this.sealed) this.send();
+    this.waiting = true;
     return (this.encoder ??= this.device.createCommandEncoder());
+  }
+  // For what needs no data from the core. It may come before what is waiting, but never before what is sealed.
+  along(record) {
+    if (this.waiting) {
+      const e = this.device.createCommandEncoder();
+      record(e);
+      this.queue.submit([e.finish()]);
+      this.stats.submits++;
+      this.mapCopies();
+    } else record((this.encoder ??= this.device.createCommandEncoder()));
+  }
+  send() {
+    if (this.waiting || !this.encoder) return;
+    const e = this.encoder;
+    this.encoder = null;
+    this.sealed = false;
+    try {
+      this.queue.submit([e.finish()]);
+      this.stats.submits++;
+      this.mapCopies();
+    } catch (error) {
+      this.failed('submit', error);
+    }
   }
   beginCompute() {
     return (this.compute ??= this.begin().beginComputePass());
+  }
+  // Copies within the GPU happen exactly between what is drawn before and after them, and need no data either.
+  copier() {
+    this.endCompute();
+    return (this.encoder ??= this.device.createCommandEncoder());
   }
   endCompute() {
     if (this.compute) {
@@ -229,6 +265,7 @@ class N64GPU {
 
   scanout(offset, fetchWidth, fetchHeight, x, y, w, h, height, field) {
     if (!this.frame || this.frame.height != height) {
+      this.send();
       this.frame?.destroy();
       this.frame = this.device.createTexture({
         label: 'frame',
@@ -267,17 +304,18 @@ class N64GPU {
     this.frameInfo.serial++;
   }
 
-  submit(state, stateBytes, uniforms, uniformBytes) {
-    const heap = this.heap();
-    this.stats.sent += stateBytes + uniformBytes;
-    this.queue.writeBuffer(this.state, 0, heap, state, stateBytes);
+  // The first 'fixed' bytes of the state are tables that never change: a device gets them once.
+  submit(state, fixed, stateBytes, uniforms, uniformBytes) {
+    if (this.sealed) this.send(); // it still needs what the buffers hold now
+    const heap = this.heap(),
+      from = this.tables ? fixed : 0;
+    this.tables = true;
+    this.stats.sent += stateBytes - from + uniformBytes;
+    if (stateBytes > from) this.queue.writeBuffer(this.state, from, heap, state + from, stateBytes - from);
     if (uniformBytes) this.queue.writeBuffer(this.uniforms, 0, heap, uniforms, uniformBytes);
     this.endCompute();
-    if (this.encoder) {
-      this.queue.submit([this.encoder.finish()]);
-      this.encoder = null;
-      this.stats.submits++;
-    }
+    this.sealed ||= this.waiting;
+    this.waiting = false;
   }
 
   // Copies RDRAM the GPU owns back into the core. The core waits (JSPI) or the caller does. When the device goes away
@@ -286,29 +324,46 @@ class N64GPU {
     const copy = { buffer: b, first, bytes, here: true, data: null, arrives: Promise.resolve() };
     if (this.lost) return copy;
     try {
-      const d = this.device,
-        size = bytes + bytes / 8;
-      b = copy.buffer ??= d.createBuffer({ label: 'copy', size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-      const e = d.createCommandEncoder();
-      e.copyBufferToBuffer(this.vram, first, b, 0, bytes);
-      e.copyBufferToBuffer(this.hidden, first / 8, b, bytes, bytes / 8);
-      this.queue.submit([e.finish()]);
+      b = copy.buffer ??= this.device.createBuffer({
+        label: 'copy',
+        size: bytes + bytes / 8,
+        usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+      });
       copy.here = false;
-      copy.arrives = b
+      this.copies.push(copy);
+      this.along(e => {
+        e.copyBufferToBuffer(this.vram, first, b, 0, bytes);
+        e.copyBufferToBuffer(this.hidden, first / 8, b, bytes, bytes / 8);
+      });
+    } catch (error) {
+      this.failed('copy', error);
+    }
+    return copy;
+  }
+
+  // The copies that were just sent.
+  mapCopies() {
+    const copies = this.copies;
+    this.copies = [];
+    for (const copy of copies) {
+      const size = copy.bytes + copy.bytes / 8;
+      copy.arrives = copy.buffer
         .mapAsync(GPUMapMode.READ, 0, size)
         .then(() => {
-          copy.data = new Uint8Array(b.getMappedRange(0, size));
+          copy.data = new Uint8Array(copy.buffer.getMappedRange(0, size));
         })
         .catch(() => {})
         .then(() => {
           copy.here = true;
         });
-    } catch (error) {
-      console.error('copy', error);
-      copy.here = true;
-      this.lose(String(error?.message || error));
     }
-    return copy;
+  }
+
+  failed(what, error) {
+    console.error(what, error);
+    for (const copy of this.copies) copy.here = true;
+    this.copies = [];
+    this.lose(String(error?.message || error));
   }
 
   // A copy started before anybody asks for it. By the time the console's CPU looks, it is usually here.
@@ -320,7 +375,7 @@ class N64GPU {
       b?.destroy();
       b = null;
     }
-    this.early[slot] = this.startCopy(b, first, bytes);
+    this.early[slot] = this.startCopy(b, first, bytes); // the core sends all of them together
     this.noteVersions?.(this.early[slot]);
   }
 
@@ -355,6 +410,7 @@ class N64GPU {
   async readback(first, bytes, rdram, hidden) {
     const t = performance.now(),
       copy = this.startCopy(null, first, bytes);
+    this.send();
     await copy.arrives;
     this.place(copy, first, bytes, rdram, hidden);
     copy.buffer?.destroy();
@@ -384,21 +440,15 @@ class N64GPU {
       try {
         this.show(context, video);
       } catch (error) {
-        console.error('present', error);
-        this.lose(String(error?.message || error));
+        this.failed('present', error);
       }
   }
 
   show(context, { filter = 'sharp', trim = true }) {
     const target = context.getCurrentTexture(),
-      d = this.device,
       f = this.frameInfo,
       show = this.frame && f.visible,
       h = this.frame?.height || 240;
-    const e = d.createCommandEncoder(),
-      r = e.beginRenderPass({
-        colorAttachments: [{ view: target.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
-      });
     if (show) {
       const crop = trim ? [8, (3 * h) / 240, 624, (234 * h) / 240] : [0, 0, 640, h],
         u = new ArrayBuffer(48);
@@ -406,7 +456,7 @@ class N64GPU {
       new Uint32Array(u)[8] = { smooth: 0, sharp: 1, scanlines: 2 }[filter] ?? 1;
       new Float32Array(u).set([f.field ? (f.field == 2 ? -0.25 : 0.25) : 0, target.width / crop[2], target.height / crop[3]], 9);
       this.queue.writeBuffer(this.presentUniforms, 0, u);
-      this.presentGroup ??= d.createBindGroup({
+      this.presentGroup ??= this.device.createBindGroup({
         layout: this.pPresent.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: this.presentUniforms } },
@@ -414,12 +464,19 @@ class N64GPU {
           { binding: 2, resource: this.sampler },
         ],
       });
-      r.setPipeline(this.pPresent);
-      r.setBindGroup(0, this.presentGroup);
-      r.draw(3);
     }
-    r.end();
-    this.queue.submit([e.finish()]);
+    this.along(e => {
+      const r = e.beginRenderPass({
+        colorAttachments: [{ view: target.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
+      });
+      if (show) {
+        r.setPipeline(this.pPresent);
+        r.setBindGroup(0, this.presentGroup);
+        r.draw(3);
+      }
+      r.end();
+    });
+    this.send();
   }
 
   // Undo log for rollback: old contents of pages about to change, and texture memory per frame.
@@ -429,8 +486,7 @@ class N64GPU {
       this.undo = this.device.createBuffer({ label: 'undo', size: 18 << 20, usage });
       this.undoTmem = this.device.createBuffer({ label: 'undo tmem', size: 65536, usage });
     }
-    this.endCompute();
-    const e = this.begin(),
+    const e = this.copier(),
       hiddenBase = 16 << 20;
     if (restore) {
       e.copyBufferToBuffer(this.undo, log, this.vram, byte, bytes);
@@ -443,13 +499,13 @@ class N64GPU {
 
   logTmem(slot, restore) {
     if (!this.undo) this.logPages(0, 0, 1024, 0);
-    this.endCompute();
-    const e = this.begin();
+    const e = this.copier();
     if (restore) e.copyBufferToBuffer(this.undoTmem, slot * 4096, this.tmem, 0, 4096);
     else e.copyBufferToBuffer(this.tmem, 0, this.undoTmem, slot * 4096, 4096);
   }
 
   writeTmem(data) {
+    this.send();
     this.queue.writeBuffer(this.tmem, 0, this.heap(), data, 4096);
   }
 
@@ -459,15 +515,11 @@ class N64GPU {
 
   async texels() {
     if (this.lost) return null;
-    const b = this.device.createBuffer({ size: 4096, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }),
-      e = this.device.createCommandEncoder();
-    e.copyBufferToBuffer(this.tmem, 0, b, 0, 4096);
+    const b = this.device.createBuffer({ size: 4096, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     this.endCompute();
-    if (this.encoder) {
-      this.queue.submit([this.encoder.finish()]);
-      this.encoder = null;
-    }
-    this.queue.submit([e.finish()]);
+    this.waiting = false;
+    this.along(e => e.copyBufferToBuffer(this.tmem, 0, b, 0, 4096));
+    this.send();
     await b.mapAsync(GPUMapMode.READ);
     const data = new Uint8Array(b.getMappedRange()).slice();
     b.destroy();
@@ -483,10 +535,9 @@ class N64GPU {
     if (this.lost || !this.frame) return null;
     const h = this.frame.height,
       d = this.device;
-    const b = d.createBuffer({ size: 2560 * h, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }),
-      e = d.createCommandEncoder();
-    e.copyTextureToBuffer({ texture: this.frame }, { buffer: b, bytesPerRow: 2560 }, [640, h]);
-    this.queue.submit([e.finish()]);
+    const b = d.createBuffer({ size: 2560 * h, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    this.along(e => e.copyTextureToBuffer({ texture: this.frame }, { buffer: b, bytesPerRow: 2560 }, [640, h]));
+    this.send();
     await b.mapAsync(GPUMapMode.READ);
     const data = new Uint8Array(b.getMappedRange()).slice();
     b.destroy();
@@ -574,6 +625,7 @@ async function startCore(factory, options, gpu) {
               if (areas.length > 16) areas.shift();
             }
             missed = keep(gpu.startCopy(null, a.from, a.to - a.from));
+            gpu.send();
             gpu.noteVersions(missed);
           };
           const attempt = () => {

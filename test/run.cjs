@@ -11,6 +11,7 @@ const demo = path.join(__dirname, '../demo/bumper.z64');
 const core = [
   ['lint', 'names and line lengths', /no remarks/],
   ['packed', 'the page belongs to its sources'],
+  ['pace', 'how many fields at each refresh'],
   ['core/check', 'the one-minute check, and the work a field takes', /6 of 6/],
   ['core/state', 'kept moments continue exactly', /fresh differ after -1 used and fresh after -1/, demo],
   ['core/rollback', 'going back and running again', /0 refused, 0 mismatches, end identical/, demo],

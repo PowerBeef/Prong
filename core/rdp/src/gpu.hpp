@@ -13,8 +13,11 @@ void gpu_blank();
 void gpu_log_pages(uint32_t rdram_byte, uint32_t log_byte, uint32_t bytes, uint32_t restore); // RDRAM <-> undo log
 void gpu_log_tmem(uint32_t slot, uint32_t restore);
 void gpu_tmem(uint8_t *data, uint32_t write); // suspends when reading
-void gpu_submit(const void *state, uint32_t state_bytes, const void *uniforms, uint32_t uniform_bytes);
-// Starts bringing a range back before anybody asks. gpu_early then copies parts of it, and suspends only if it isn't here yet.
+// Hands over the data for everything recorded since the last call. The first fixed_bytes are always the same. What was recorded
+// leaves with gpu_send(), at the latest when something new is recorded, so that copies made in between go along with it.
+void gpu_submit(const void *state, uint32_t fixed_bytes, uint32_t state_bytes, const void *uniforms, uint32_t uniform_bytes);
+void gpu_send();
+// Starts bringing a range back before anybody asks, with the next gpu_send(). gpu_early then copies parts of it, and suspends only if it isn't here yet.
 void gpu_prefetch(uint32_t slot, uint32_t first, uint32_t bytes);
 void gpu_early(uint32_t slot, uint32_t first, uint32_t bytes, uint8_t *rdram, uint8_t *hidden);
 void gpu_readback(uint32_t first, uint32_t bytes, uint8_t *rdram, uint8_t *hidden); // suspends until the data is here
@@ -22,7 +25,7 @@ void gpu_readback(uint32_t first, uint32_t bytes, uint8_t *rdram, uint8_t *hidde
 
 namespace RDP
 {
-// Lookup tables at the front of the state buffer, uploaded once by gpu.js.
+// Lookup tables at the front of the state buffer, which every device gets once (gpu.js).
 constexpr uint32_t BlenderTableBase = 0;
 constexpr uint32_t GammaTableBase = 0x8000 / 4;
 constexpr uint32_t DynamicBase = 0xc400 / 4;

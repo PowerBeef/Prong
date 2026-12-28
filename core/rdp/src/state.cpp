@@ -168,7 +168,7 @@ API bool web_restore(u32 frame) {
   u8 code[4096]; std::memcpy(code, rsp.imem.data, 4096);
   u8* p = epoch.chips.data();
   for(auto& blob : blobs) std::memcpy(blob.data, p, blob.size), p += blob.size;
-  if(std::memcmp(code, rsp.imem.data, 4096)) rsp.recompiler.dirty = ~0ull;
+  if(std::memcmp(code, rsp.imem.data, 4096)) rsp.recompiler.invalidate();
   gpu_log_tmem(current % Depth, 1);
   vulkan.implementation->processor.renderer.tmem_instance_stale = true;
   //run this frame with the log it already has: pages saved in it keep their original contents

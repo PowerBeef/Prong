@@ -2,6 +2,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <deque>
 #include <algorithm>
 #include <iterator>
 #include <string.h>
@@ -83,17 +84,26 @@ static void after(C* c, s32 d, u32 o, bool wide, int bits) {
   lset(c, regLocal(d));
 }
 
-sljit_compiler* sljit_create_compiler(void*) { auto c = new C; c->code.reserve(4096); return c; }
-void sljit_free_compiler(C* c) { delete c; }
+// One block is translated after the other, thousands at a time when a game enters a new scene. So the buffers stay as
+// large as the largest block needed, and labels and jumps, which are nothing but numbers, are made once and handed out again.
+static C* resting = nullptr;
+sljit_compiler* sljit_create_compiler(void*) {
+  if(!resting) { auto c = new C; c->code.reserve(256 * 1024); c->items.reserve(8192); return c; }
+  auto c = resting; resting = nullptr;
+  c->code.clear(); c->items.clear(); c->jumpTarget.clear(); c->labels = 0; c->owner = c->inexact = c->weird = 0; c->segment = 0;
+  return c;
+}
+void sljit_free_compiler(C* c) { if(resting) delete c; else resting = c; }
+template<typename T> static T* numbered(int id) { static std::deque<T> all; while((int)all.size() <= id) all.push_back(T{(int)all.size()}); return &all[id]; }
 static void cut(C* c) { if(c->code.size() > c->segment) { c->items.push_back({0, 0, 0, c->segment, (u32)c->code.size()}); c->segment = c->code.size(); } }
 sljit_label* sljit_emit_label(C* c) {
   cut(c);
-  if(!c->items.empty() && c->items.back().kind == 1) return c->labels[c->items.back().target];
-  auto l = new sljit_label{(int)c->labels.size()}; c->labels.push_back(l); c->items.push_back({1, 0, l->id, 0, 0}); return l;
+  if(!c->items.empty() && c->items.back().kind == 1) return numbered<sljit_label>(c->items.back().target);
+  auto l = numbered<sljit_label>(c->labels++); c->items.push_back({1, 0, l->id, 0, 0}); return l;
 }
 static thread_local C* jumpOwner = nullptr;
 static sljit_jump* addJump(C* c, int type) {
-  cut(c); auto j = new sljit_jump{(int)c->jumps.size()}; c->jumps.push_back(j); c->jumpTarget.push_back(-1); c->items.push_back({2, type, j->id, 0, 0}); jumpOwner = c; return j;
+  cut(c); auto j = numbered<sljit_jump>(c->jumpTarget.size()); c->jumpTarget.push_back(-1); c->items.push_back({2, type, j->id, 0, 0}); jumpOwner = c; return j;
 }
 void sljit_set_label(sljit_jump* j, sljit_label* l) { jumpOwner->jumpTarget[j->id] = l->id; }
 
@@ -321,7 +331,6 @@ static bool productDiffers(double a, double b, double r) {
   if(s < 0 || s > 74) return true; return p != (unsigned __int128)z << s;
 }
 // ---- structuring: turn the linear code with labels into nested blocks ----
-struct Block { std::vector<sljit_compiler::Item> items; int label = -1; bool ret = false; int fall = -1; bool ends = false; };
 EM_JS(u32, webjit_instantiate, (const u8* p, u32 n, u32 reuse), {
   const m = new WebAssembly.Module(HEAPU8.subarray(p, p + n));
   const f = new WebAssembly.Instance(m, {e: {m: wasmMemory, t: wasmTable}}).exports.f;
@@ -364,77 +373,126 @@ extern "C" EMSCRIPTEN_KEEPALIVE u32 web_jit_merge_size(bool functions) { return 
 extern "C" EMSCRIPTEN_KEEPALIVE u32 web_jit_merged(u32 n) { return n < merging.size() && generationOf(merging[n].slot) == merging[n].generation ? merging[n].slot : 0; }
 extern "C" EMSCRIPTEN_KEEPALIVE void web_jit_merge_end() { merging.clear(); merged = {}; }
 
-static void structure(C* c, std::vector<u8>& out) {
-  cut(c);
-  std::vector<Block> blocks(1);
+// WebAssembly only knows nested blocks and loops, no jumps to anywhere. The code between two labels becomes a piece. Pieces that
+// are jumped to are ordered so that nearly every jump goes forward, out of one of the blocks that all start at the beginning. What
+// still goes back sets a state and restarts the one loop around everything. Everything here takes time in proportion to the size
+// of the code: who jumps to a label is collected once, and pieces move within a linked list.
+static void put(u8*& o, u32 v) { while(v > 127) *o++ = v | 128, v >>= 7; *o++ = v; }
+static void putSigned(u8*& o, s32 v) { while(v < -64 || v > 63) *o++ = v | 128, v >>= 7; *o++ = v & 127; }
+namespace layout {
+  using Item = sljit_compiler::Item;
+  struct Piece {
+    u32 first, count;    // its items
+    int label = -1;      // that it starts with
+    int fall = -1;       // the label it runs into at its end, -2 for the end of the function
+    bool ret = false;    // nothing but a return
+    bool ends = false;   // with a jump or a return
+  };
+  static std::vector<Piece> pieces; static std::vector<Item> items;
+  // for each label
+  static std::vector<int> alias;       // the label that a jump to it really ends up at
+  static std::vector<u8> returns;      // whether that is a return
+  static std::vector<int> home;        // the piece that it starts
+  static std::vector<u32> usersAt;     // where the pieces that go to it are in 'users'
+  static std::vector<int> users;
+  static std::vector<int> position;    // of its piece in the final order
+  // for each piece
+  static std::vector<int> previous, following, order; static std::vector<u64> rank;
+  static std::vector<u8> forward, back; static std::vector<int> targetIndex, state;
+  static std::vector<int> targets, table;
+}
+static u8* structure(C* c, u8* o) {
+  using namespace layout; int labels = c->labels;
+  pieces.clear(); items.clear(); pieces.push_back({0, 0}); home.assign(labels, -1);
   for(auto& i : c->items) {
-    if(i.kind == 1) { if(!blocks.back().ends) blocks.back().fall = i.target; blocks.emplace_back(); blocks.back().label = i.target; continue; }
-    if(blocks.back().ends) continue;                       // unreachable
-    blocks.back().items.push_back(i);
-    if(i.kind == 2 && !i.type) blocks.back().ends = true;
-    if(i.kind == 0 && i.type) { blocks.back().ends = true; if(blocks.back().items.size() == 1 && i.end - i.begin == 1) blocks.back().ret = true; }
+    if(i.kind == 1) { if(!pieces.back().ends) pieces.back().fall = i.target; home[i.target] = pieces.size(); pieces.push_back({(u32)items.size(), 0, i.target}); continue; }
+    auto& p = pieces.back(); if(p.ends) continue;          // unreachable
+    items.push_back(i); p.count++;
+    if(i.kind == 2 && !i.type) p.ends = true;
+    if(i.kind == 0 && i.type) { p.ends = true; if(p.count == 1 && i.end - i.begin == 1) p.ret = true; }
   }
-  if(!blocks.back().ends) { blocks.back().fall = -2; }
-  // follow blocks that only jump elsewhere
-  std::vector<int> alias(c->labels.size(), -1); std::vector<bool> isRet(c->labels.size());
-  for(auto& b : blocks) if(b.label >= 0) { if(b.ret) isRet[b.label] = true; if(b.items.size() == 1 && b.items[0].kind == 2 && !b.items[0].type) alias[b.label] = c->jumpTarget[b.items[0].target]; if(b.items.empty() && b.fall >= 0) alias[b.label] = b.fall; }
+  if(!pieces.back().ends) pieces.back().fall = -2;
+  int count = pieces.size(); auto target = [&](const Item& i) { return c->jumpTarget[i.target]; };
+  // follow pieces that only jump elsewhere
+  alias.assign(labels, -1); returns.assign(labels, 0);
+  for(auto& p : pieces) if(p.label >= 0) {
+    if(p.ret) returns[p.label] = 1;
+    if(p.count == 1 && items[p.first].kind == 2 && !items[p.first].type) alias[p.label] = target(items[p.first]);
+    if(!p.count && p.fall >= 0) alias[p.label] = p.fall;
+  }
   auto resolve = [&](int l) { for(int n = 0; n < 64 && l >= 0 && alias[l] >= 0; n++) l = alias[l]; return l; };
-  // move out-of-line blocks that return to an earlier label right before that label, so the branch goes forward
-  std::vector<int> order; for(size_t n = 0; n < blocks.size(); n++) order.push_back(n);
-  auto position = [&](int label) { for(size_t n = 0; n < order.size(); n++) if(blocks[order[n]].label == label) return (int)n; return -1; };
-  auto exitLabel = [&](Block& b) { if(b.fall >= 0) return b.fall; if(b.ends && b.items.back().kind == 2) return c->jumpTarget[b.items.back().target]; return -1; };
-  auto preds = [&](int label, int from, int to) { // every jump to label comes from order positions below 'to'
-    for(int n = to; n < (int)order.size(); n++) { if(n == from) continue; auto& b = blocks[order[n]]; if(b.fall == label) return false; for(auto& i : b.items) if(i.kind == 2 && c->jumpTarget[i.target] == label) return false; } return true; };
-  for(size_t n = 1; n < order.size(); n++) {
-    auto& b = blocks[order[n]]; if(!b.ends || b.label < 0 || b.items.empty() || b.items.back().kind != 2) continue;
-    bool simple = true; for(size_t k = 0; k + 1 < b.items.size(); k++) if(b.items[k].kind == 2 && !isRet[resolve(c->jumpTarget[b.items[k].target])]) simple = false;
+  // who goes to each label
+  auto everyUse = [&](auto f) {
+    for(int n = 0; n < count; n++) { auto& p = pieces[n]; if(p.fall >= 0) f(p.fall, n); for(u32 k = p.first; k < p.first + p.count; k++) if(items[k].kind == 2 && target(items[k]) >= 0) f(target(items[k]), n); }
+  };
+  usersAt.assign(labels + 2, 0); everyUse([&](int l, int) { usersAt[l + 2]++; });
+  for(int l = 0; l < labels; l++) usersAt[l + 2] += usersAt[l + 1];
+  users.resize(usersAt[labels + 1]); everyUse([&](int l, int n) { users[usersAt[l + 1]++] = n; });
+  // move out-of-line pieces that return to an earlier label right before that label, so the branch goes forward;
+  // the rank says which of two pieces comes first
+  constexpr u64 Gap = 1ull << 40; previous.resize(count); following.resize(count); rank.resize(count);
+  for(int n = 0; n < count; n++) { previous[n] = n - 1; following[n] = n + 1 < count ? n + 1 : -1; rank[n] = Gap * (n + 1); }
+  for(int n = 1; n < count; n++) {
+    auto& p = pieces[n]; if(!p.ends || p.label < 0 || !p.count || items[p.first + p.count - 1].kind != 2) continue;
+    bool simple = true; for(u32 k = p.first; k + 1 < p.first + p.count; k++) if(items[k].kind == 2 && !returns[resolve(target(items[k]))]) simple = false;
     if(!simple) continue;
-    int t = position(exitLabel(b)); if(t <= 0 || t > (int)n) continue;
-    if(blocks[order[n - 1]].fall == b.label) continue;     // something falls into it
-    if(!preds(b.label, n, t)) continue;
-    int id = order[n]; order.erase(order.begin() + n); order.insert(order.begin() + t, id);
+    int goal = target(items[p.first + p.count - 1]), t = goal >= 0 ? home[goal] : -1; if(t <= 0 || t >= n) continue;
+    if(pieces[previous[n]].fall == p.label) continue;      // something falls into it
+    bool fine = true; for(u32 k = usersAt[p.label]; k < usersAt[p.label + 1]; k++) if(users[k] != n && rank[users[k]] >= rank[t]) fine = false;
+    if(!fine) continue;                                    // a jump to it would go back instead
+    int before = previous[n], after = following[n]; following[before] = after; if(after >= 0) previous[after] = before;
+    before = previous[t]; if(rank[t] - rank[before] < 2) { u64 r = Gap; for(int m = 0; m >= 0; m = following[m], r += Gap) rank[m] = r; }
+    rank[n] = rank[before] + (rank[t] - rank[before]) / 2; previous[n] = before; following[n] = t; following[before] = n; previous[t] = n;
   }
-  std::vector<int> pos(c->labels.size(), -1); for(size_t n = 0; n < order.size(); n++) if(blocks[order[n]].label >= 0) pos[blocks[order[n]].label] = n;
-  int count = order.size(); std::vector<bool> forward(count), back(count); bool loop = false;
-  auto visit = [&](int n, int label) { label = resolve(label); if(isRet[label]) return; int t = pos[label]; if(t > n) { if(t != n + 1 || true) forward[t] = true; } else { back[t] = true; loop = true; } };
-  for(int n = 0; n < count; n++) { auto& b = blocks[order[n]]; for(auto& i : b.items) if(i.kind == 2) visit(n, c->jumpTarget[i.target]); if(b.fall >= 0) { int l = resolve(b.fall); if(!isRet[l] && pos[l] != n + 1) visit(n, l); } }
-  // block k wraps everything before position k when k is a branch target
-  std::vector<int> targets; for(int n = 0; n < count; n++) if(forward[n] || back[n]) targets.push_back(n);
-  if(loop) { out.insert(out.end(), {0x03, 0x40}); }
-  for(size_t k = 0; k < targets.size(); k++) out.insert(out.end(), {0x02, 0x40});
-  size_t open = targets.size(), next = 0; // targets[next] is the innermost open block
+  order.clear(); for(int m = 0; m >= 0; m = following[m]) order.push_back(m);
+  position.assign(labels, -1); for(int n = 0; n < count; n++) if(pieces[order[n]].label >= 0) position[pieces[order[n]].label] = n;
+  // the pieces that need a block or the loop to be reached
+  forward.assign(count, 0); back.assign(count, 0); bool loop = false;
+  auto visit = [&](int n, int label) { label = resolve(label); if(returns[label]) return; int t = position[label]; if(t > n) forward[t] = 1; else { back[t] = 1; loop = true; } };
+  for(int n = 0; n < count; n++) {
+    auto& p = pieces[order[n]]; for(u32 k = p.first; k < p.first + p.count; k++) if(items[k].kind == 2) visit(n, target(items[k]));
+    if(p.fall >= 0) { int l = resolve(p.fall); if(!returns[l] && position[l] != n + 1) visit(n, l); }
+  }
+  // block k wraps everything before the piece targets[k]
+  targets.clear(); targetIndex.assign(count, -1); state.assign(count, 0); int states = 1;
+  for(int n = 0; n < count; n++) if(forward[n] || back[n]) { targetIndex[n] = targets.size(); state[n] = states; if(back[n]) states++; targets.push_back(n); }
+  if(loop) *o++ = 0x03, *o++ = 0x40;
+  for(size_t k = 0; k < targets.size(); k++) *o++ = 0x02, *o++ = 0x40;
+  u32 next = 0; // targets[next] is the innermost open block
   if(loop) {
-    out.insert(out.end(), {0x02, 0x40, 0x20, L_STATE, 0x0e}); std::vector<int> table; table.push_back(0);
-    for(size_t k = 0; k < targets.size(); k++) if(back[targets[k]]) table.push_back(k + 1);
-    leb(out, table.size()); for(int t : table) leb(out, t); leb(out, 0); out.push_back(0x0b);
+    *o++ = 0x02; *o++ = 0x40; *o++ = 0x20; *o++ = L_STATE; *o++ = 0x0e; put(o, states);
+    *o++ = 0; for(size_t k = 0; k < targets.size(); k++) if(back[targets[k]]) put(o, k + 1);
+    *o++ = 0; *o++ = 0x0b;
   }
-  auto backState = [&](int target) { int s = 1; for(int t : targets) { if(t == target) return s; if(back[t]) s++; } return 0; };
   auto branch = [&](int n, int label, bool cond) {
     label = resolve(label);
-    if(isRet[label]) { if(cond) out.insert(out.end(), {0x04, 0x40, 0x0f, 0x0b}); else out.push_back(0x0f); return; }
-    int t = pos[label];
-    if(t > n) { size_t k = next; while(targets[k] != t) k++; out.push_back(cond ? 0x0d : 0x0c); leb(out, k - next); return; }
-    u32 depth = targets.size() - next; // the loop itself
-    if(cond) out.insert(out.end(), {0x04, 0x40});
-    out.push_back(0x41); sleb(out, backState(t)); out.insert(out.end(), {0x21, L_STATE, 0x0c}); leb(out, depth + (cond ? 1 : 0));
-    if(cond) out.push_back(0x0b);
+    if(returns[label]) { if(cond) *o++ = 0x04, *o++ = 0x40; *o++ = 0x0f; if(cond) *o++ = 0x0b; return; }
+    int t = position[label]; if(t > n) { *o++ = cond ? 0x0d : 0x0c; put(o, targetIndex[t] - next); return; }
+    if(cond) *o++ = 0x04, *o++ = 0x40;
+    *o++ = 0x41; putSigned(o, state[t]); *o++ = 0x21; *o++ = L_STATE; *o++ = 0x0c; put(o, targets.size() - next + (cond ? 1 : 0)); // restarts the loop
+    if(cond) *o++ = 0x0b;
   };
   for(int n = 0; n < count; n++) {
-    while(next < targets.size() && targets[next] == n) { out.push_back(0x0b); next++; }
-    auto& b = blocks[order[n]];
-    for(auto& i : b.items) { if(i.kind == 0) out.insert(out.end(), c->code.begin() + i.begin, c->code.begin() + i.end); else branch(n, c->jumpTarget[i.target], i.type); }
-    if(b.fall == -2) out.push_back(0x0f);
-    else if(b.fall >= 0) { int l = resolve(b.fall); if(isRet[l]) out.push_back(0x0f); else if(pos[l] != n + 1) branch(n, l, false); }
+    while(next < targets.size() && targets[next] == n) { *o++ = 0x0b; next++; }
+    auto& p = pieces[order[n]];
+    for(u32 k = p.first; k < p.first + p.count; k++) {
+      auto& i = items[k]; if(i.kind == 2) { branch(n, target(i), i.type); continue; }
+      memcpy(o, c->code.data() + i.begin, i.end - i.begin); o += i.end - i.begin;
+    }
+    if(p.fall == -2) *o++ = 0x0f;
+    else if(p.fall >= 0) { int l = resolve(p.fall); if(returns[l]) *o++ = 0x0f; else if(position[l] != n + 1) branch(n, l, false); }
   }
-  while(next < targets.size()) { out.push_back(0x0b); next++; }
-  if(loop) out.push_back(0x0b);
-  (void)open; out.push_back(0x0b);
+  while(next < targets.size()) { *o++ = 0x0b; next++; }
+  if(loop) *o++ = 0x0b;
+  *o++ = 0x0b; return o;
 }
 
 u32 webjit_finish(C* c) {
-  init(); std::vector<u8> body; body.reserve(c->code.size() + 512);
-  leb(body, 5); leb(body, 5); body.push_back(I32); leb(body, 24); body.push_back(I64); leb(body, 4); body.push_back(F64); leb(body, 1); body.push_back(V128); leb(body, 0); body.push_back(I32);
-  structure(c, body);
+  init(); cut(c);
+  static std::vector<u8> buffer;                           // large enough for whatever the layout adds to the code
+  size_t most = c->code.size() + (c->items.size() + c->labels) * 16 + 64; if(buffer.size() < most) buffer.resize(most * 2);
+  static const u8 locals[] = {5, 5, I32, 24, I64, 4, F64, 1, V128, 0, I32}; memcpy(buffer.data(), locals, sizeof locals);
+  u8* end = structure(c, buffer.data() + sizeof locals); std::vector<u8> body(buffer.data(), end);
   auto m = webjit_module({&body});
   u32 reuse = 0; if(!spare.empty()) { reuse = spare.back(); spare.pop_back(); }
   u32 index = webjit_instantiate(m.data(), m.size(), reuse); live[c->owner].push_back(index); webjit_modules++; webjit_bytes += m.size();

@@ -33,7 +33,7 @@ void recorder_init_tables()
 	memcpy(arena + BlenderTableBase, blender_lut, sizeof(blender_lut));
 	memcpy(arena + GammaTableBase, gamma_table, sizeof(gamma_table));
 	static_assert(GammaTableBase * 4 + sizeof(gamma_table) <= DynamicBase * 4);
-	gpu_submit(arena, DynamicBase * 4, uniform_arena, 0);
+	gpu_submit(arena, DynamicBase * 4, DynamicBase * 4, uniform_arena, 0);
 }
 
 void Recorder::reserve(uint32_t bytes)
@@ -62,7 +62,7 @@ void Recorder::submit()
 {
 	if (!recorded)
 		return;
-	gpu_submit(arena, top * 4, uniform_arena, uniforms * UniformStride);
+	gpu_submit(arena, DynamicBase * 4, top * 4, uniform_arena, uniforms * UniformStride);
 	top = DynamicBase;
 	uniforms = 0;
 	recorded = false;
@@ -73,7 +73,7 @@ void Recorder::drop()
 {
 	top = DynamicBase;
 	uniforms = passes = 0;
-	recorded = true; // the next submission carries the tables at the front to the new device
+	recorded = false;
 }
 
 void Recorder::upload_pages(uint32_t page, uint32_t count)

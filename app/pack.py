@@ -70,7 +70,7 @@ def script(text):
 # ---- what goes in ----
 wasm = read(core + 'out/core.wasm', 'rb')
 shaders = read(core + 'rdp/out/shaders.json')
-engine = '\n'.join([sources(core, ['gpu.js', 'out/core.js']), sources(here + '/', ['hand.js', 'worker.js'])])
+engine = '\n'.join([sources(core, ['gpu.js', 'out/core.js']), sources(here + '/', ['hand.js', 'pace.js', 'worker.js'])])
 app = sources(here + '/', [n + '.js' for n in ('store', 'layout', 'pads', 'net', 'queue', 'sound', 'main', 'report', 'together')])
 worklet = read(here + '/queue.js') + read(here + '/worklet.js')
 demo = read(root + '/demo/bumper.z64', 'rb')

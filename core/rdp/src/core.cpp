@@ -170,7 +170,7 @@ auto Vulkan::render() -> bool {
     #endif
     if(::RDP::Op(code) == ::RDP::Op::SyncFull) {
       gpu->processor.renderer.flush_queues();  //from here on the CPU may touch what was drawn, so its owner has to be known
-      bringBack(); rdp.syncFull();
+      bringBack(); gpu_send(); rdp.syncFull();
     }
 
     queueOffset += length;

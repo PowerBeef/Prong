@@ -19,18 +19,13 @@ function emulatorMain(scope) {
     visible = true;
   let rumble = 0,
     fieldRate = 60,
-    owed = 0,
-    lockCount = 0,
     ticks = 0,
     saveHash = '',
     raf = 0;
-  let times = [],
-    displayHz = 60,
-    lastRaf = 0,
+  let pace = new Pace(),
     fields = 0,
     statTime = 0,
-    busyMs = 0,
-    skipped = 0;
+    busyMs = 0;
   const post = (message, transfer) => scope.postMessage(message, transfer || []);
   const lock = work => {
     const result = chain.then(work);
@@ -136,14 +131,14 @@ function emulatorMain(scope) {
       losses: lostCount,
       inUse: core._web_stat(3),
       memory: core.memory.buffer.byteLength,
-      hz: displayHz,
+      hz: pace.hz,
       rate: fieldRate,
       made,
     };
   }
 
   function present() {
-    if (!context || shown == gpu.frameInfo.serial) return;
+    if (!context || shown == gpu.frameInfo.serial) return gpu.send();
     shown = gpu.frameInfo.serial;
     gpu.present(context, video);
   }
@@ -162,53 +157,22 @@ function emulatorMain(scope) {
         t: 'stat',
         fps: (fields * 1000) / (now - statTime),
         ms: fields ? busyMs / fields : 0,
-        hz: displayHz,
+        hz: pace.hz,
         passes: s.passes - before.passes,
         readbacks: s.readbacks - before.readbacks,
-        skipped,
+        skipped: pace.skipped,
         sent,
         net: net?.status(),
       });
       before = s;
-      seconds.push({ ms: now - statTime, fields, lost: skipped, gap, totals: s });
+      seconds.push({ ms: now - statTime, fields, lost: pace.skipped, gap, totals: s });
       if (seconds.length > 60) seconds.shift();
       gap = 0;
       statTime = now;
       fields = 0;
       busyMs = 0;
-      skipped = 0;
+      pace.skipped = 0;
     }
-  }
-
-  // How many fields to run now. When the display runs at a multiple of the console's rate the two
-  // are locked together, which is smoother than keeping exact time; sound absorbs the difference.
-  function due(now) {
-    const dt = lastRaf ? now - lastRaf : 16.7;
-    lastRaf = now;
-    if (dt > 0 && dt < 100) {
-      times.push(dt);
-      if (times.length > 60) {
-        times.shift();
-        const sorted = [...times].sort((a, b) => a - b);
-        displayHz = 1000 / sorted[30];
-      }
-    }
-    const target = fieldRate * speed,
-      ratio = displayHz / target,
-      whole = Math.round(ratio);
-    if (times.length >= 60 && whole >= 1 && Math.abs(ratio - whole) < 0.012 * whole && speed == 1) {
-      owed = 0;
-      if (dt > (1.6 * 1000) / displayHz && dt < 200) lockCount = 0;
-      return lockCount++ % whole == 0 ? 1 : 0;
-    }
-    owed += (Math.min(dt, 100) / 1000) * target;
-    const n = Math.min(Math.floor(owed + 1e-3), Math.max(2, Math.ceil(speed)));
-    owed -= n;
-    if (owed > 2 * speed) {
-      skipped += Math.floor(owed);
-      owed = 0;
-    }
-    return n;
   }
 
   // the core stopped half way through something
@@ -217,19 +181,19 @@ function emulatorMain(scope) {
   function tick(now) {
     if (!running) return;
     schedule();
-    if (pending) {
-      skipped++;
-      return;
-    } // the previous fields are still running
-    const n = due(now);
+    if (pending) return; // the previous fields are still running
+    const n = pace.due(now, fieldRate, speed);
     if (!n) return;
     pending = true;
     lock(async () => {
       if (!running) return;
+      const began = performance.now();
       if (net) await net.tick(n);
       else for (let i = 0; i < n; i++) await field();
       if (visible) present();
+      else gpu.send();
       const done = performance.now();
+      pace.took(done - began, n);
       if (lastField) gap = Math.max(gap, done - lastField);
       lastField = done;
       housekeeping(done);
@@ -250,8 +214,8 @@ function emulatorMain(scope) {
   function start() {
     if (running) return;
     running = true;
-    lastRaf = lastField = 0;
-    owed = 0;
+    lastField = 0;
+    pace.reset();
     statTime = performance.now();
     fields = 0;
     busyMs = 0;
@@ -674,7 +638,7 @@ function emulatorMain(scope) {
       insert(had ? had > 4 << 20 : wanted); // a moment needs the memory the console had then
       const info = core._web_game_info();
       fieldRate = (m.region ? m.region == 2 : info & 4) ? 50 : 59.94;
-      times = [];
+      pace = new Pace();
       if (state) {
         trouble = await insertState(state);
         if (trouble) insert(wanted);

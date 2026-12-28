@@ -107,21 +107,32 @@ function count(core) {
   const now = {};
   let passed = 0;
   let bad = 0;
-  for (const name of all) {
+  const run = async (name, skipIdle) => {
     const core = await factory({ wasmBinary, print() {}, printErr() {} });
     const rom = fs.readFileSync(path.join(folder, name));
     core.HEAPU8.set(rom, core._web_rom(rom.length) >>> 0);
+    if (core._web_load(0, 1)) return null;
+    core._web_recompiler(1);
+    core._web_idle(skipIdle);
+    core._web_power();
+    for (let i = 0; i < Fields; i++) {
+      core._web_run();
+      core._web_audio_count();
+    }
+    return core;
+  };
+  for (const name of all) {
+    const core = await run(name, 1);
     let says = 'does not load';
-    if (!core._web_load(0, 1)) {
-      core._web_recompiler(1);
-      core._web_power();
-      for (let i = 0; i < Fields; i++) {
-        core._web_run();
-        core._web_audio_count();
-      }
+    if (core) {
       const screen = count(core);
       says = screen.says;
       if (screen.pass && !screen.fail) passed++;
+      // Loops that wait for the next interrupt are skipped. These programs end in one, and the outcome has to be the same.
+      if (name.includes('/Exceptions/') && core._web_checksum(1) != (await run(name, 0))._web_checksum(1)) {
+        bad++;
+        console.log('FAIL', `${name}: skipping its idle loop makes a difference`);
+      }
     }
     if (!/^\d+ pass, 0 fail$/.test(says)) now[name] = says;
     const numbers = s => (/^\d/.test(s) ? s.match(/\d+/g).map(Number) : null);
