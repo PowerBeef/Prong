@@ -20,14 +20,14 @@ const Net = {
   async start(game, state) {
     const room = this.room, live = room.live().filter(p => p.info.game == game.id); if (!live.length) throw new Error('Nobody else is ready with this cartridge yet.');
     this.order = [room.id, ...live.map(p => p.id)].slice(0, 4); this.ready = new Set(); const delay = settings.delay == 'auto' ? await this.firstDelay(live) : +settings.delay;
-    let data = null, saves = null; if (state) { await Engine.call('netPause', { value: true }).catch(() => {}); data = (await Engine.call('saveState')).data; } else saves = await Store.get('saves', game.id) || {};
+    let data = null, saves = null; if (state) { await Engine.call('netPause', { value: true }).catch(() => {}); data = (await Engine.call('saveState')).data; } else saves = Unstored.get(game.id) ?? await Store.get('saves', game.id) ?? {};
     const setup = this.setup = { game: game.id, order: this.order, delay, clock: Math.floor(Date.now() / 1000) - new Date().getTimezoneOffset() * 60, expansion: settings.expansion, state: !!data, session: randomId() };
     for (const p of live) { p.say({ k: 'start', ...setup }); if (data) await p.give('state', data); else p.say({ k: 'saves', saves: Object.fromEntries(Object.entries(saves).map(([k, v]) => [k, base64url.to8(v)])) }); }
     await this.enter(setup, { data, saves }); this.ready.add(room.id); this.go();
   },
   async enter(setup, { data, saves }) { // the same on every device
-    this.playing = true; Player.borrowed = !this.room.host; this.view = null; sheet.closed = null; closeSheet(); const game = this.gameFor(setup.game); showPlayer(); $('hint').textContent = 'Getting in step'; await Engine.start(); await pause(); await configure();
-    Player.speed = 1; $('fast').setAttribute('aria-pressed', false); await Engine.call('speed', { value: 1 }); const keepExpansion = settings.expansion; settings.expansion = setup.expansion; try { await loadGame(game, { state: data, saves: saves || {}, ports: setup.order.concat([0, 0, 0]).slice(0, 4).map((id, i) => i < setup.order.length ? 1 : 0), clock: setup.clock }); } finally { settings.expansion = keepExpansion; }
+    this.playing = true; Player.borrowed = !this.room.host; this.view = null; sheet.closed = null; closeSheet(); const game = this.gameFor(setup.game); showPlayer(); $('hint').textContent = 'Getting in step'; if (Engine.broken) Engine.restart(); await Engine.start(); await pause(); await configure();
+    Player.speed = 1; $('fast').setAttribute('aria-pressed', false); await Engine.call('speed', { value: 1 }); const keepExpansion = settings.expansion; settings.expansion = setup.expansion; let info; try { info = await loadGame(game, { state: data, saves: saves || {}, ports: setup.order.concat([0, 0, 0]).slice(0, 4).map((id, i) => i < setup.order.length ? 1 : 0), clock: setup.clock }); } finally { settings.expansion = keepExpansion; } if (info.trouble) throw new Error('The host plays another version of Prong. Open the page again on both sides, then join once more.');
     await Engine.call('netStart', { players: setup.order.length, me: setup.order.indexOf(this.room.id), delay: settings.delay == 'auto' ? setup.delay : +settings.delay, auto: settings.delay == 'auto', host: this.room.host });
   },
   go() { if (!this.room?.host || this.order.some(id => !this.ready.has(id) && (id == this.room.id || this.room.peers.has(id)))) return; this.room.broadcast({ k: 'go', session: this.setup.session }); this.begin(); },
@@ -103,5 +103,7 @@ const Demo = { id: 'demo', name: 'Bumper Stars', title: 'BUMPER STARS', size: 0,
 (async () => {
   await settings.load(); paint(); $('openSettings').onclick = () => settingsSheet(); $('addGame').onclick = () => pick(addFiles); $('playTogether').onclick = () => togetherSheet(); poll(); await showLibrary();
   const join = location.hash.match(/^#join-([A-Z0-9]{6})$/i); if (join) { history.replaceState(null, '', location.pathname + location.search); togetherSheet(); $('roomCode').value = join[1].toUpperCase(); joinRoom(join[1]).catch(oops); }
+  if (Store.memory) toast("This window doesn't keep anything. Games and saves are gone once it closes.");
+  navigator.serviceWorker?.addEventListener('message', e => { if (e.data == 'newer') { newer = true; tellNewer(); } });
   if ('serviceWorker' in navigator && location.protocol == 'https:') navigator.serviceWorker.register('sw.js?page=' + encodeURIComponent(location.pathname.split('/').pop() || './')).catch(() => {}); // optional companion file: play without a connection
 })().catch(oops);

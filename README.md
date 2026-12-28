@@ -13,7 +13,8 @@ Prong runs the [ares](https://ares-emu.net) N64 core as WebAssembly and draws wi
 - **Touch controls that fit the screen.** Laid out for phones, foldables and tablets, upright and on their side. Controls can be moved and resized.
 - **Controllers.** Picked up as soon as you press a button, up to four, with rumble where the browser allows it.
 - **Online play for two to four.** Rollback, direct connections, a six-character room code. Players can join and leave mid-game.
-- **Save states, in-game saves and backups**, kept on the device.
+- **Save states, in-game saves and backups**, kept on the device. The last moment of every game is kept by itself, and so is the one from the time before.
+- **Ways out when something breaks.** A lost graphics device is replaced while the game waits. After a crash or a hang, the game goes on from its last kept moment.
 
 One small original game, Bumper Stars, is built in, so there is something to play right away.
 
@@ -26,7 +27,7 @@ Open `dist/prong.html` in a browser with WebGPU:
 | iPhone, iPad, Mac | Safari on version 26 or later |
 | Android, Windows, ChromeOS | A current Chrome or another Chromium browser |
 
-For online play, and to keep it on the Home Screen, host the file on an `https` address. Put `sw.js` next to it and it also works offline.
+For online play, and to keep it on the Home Screen, host the file on an `https` address. Put `sw.js` next to it and it also works offline: the stored copy opens at once, and a newer version is fetched behind it for the next time.
 
 Add your own cartridge files (`.z64`, `.n64`, `.v64` or a `.zip` of one). They stay on your device. **No commercial games are included, and please don't ask for any.**
 
@@ -68,9 +69,9 @@ npx playwright install chromium
 npm test             # or: npm test -- plan touch
 ```
 
-`test/site.cjs` checks the website version, with its offline copy, at its real address. Set `CHROME` to use another browser. On a computer without a GPU, `VK_DRIVER_FILES` can point to a software Vulkan driver.
+`test/failures.cjs` breaks things on purpose: the graphics device, the engine, kept moments, storage. `test/site.cjs` checks the website version, with its offline copy, at its real address; it needs `openssl`. Set `CHROME` to use another browser. On a computer without a GPU, `VK_DRIVER_FILES` can point to a software Vulkan driver.
 
-`test/core` checks the core without a browser, for example `node --experimental-wasm-jspi test/core/state.cjs demo/bumper.z64`.
+`test/core` checks the core without a browser, for example `node --experimental-wasm-jspi test/core/state.cjs demo/bumper.z64`. `test/core/lost.cjs` takes the graphics device away again and again while a game runs.
 
 ## How accurate it is
 

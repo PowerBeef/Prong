@@ -64,6 +64,7 @@ function emulatorMain(scope) {
     const n = Math.min(Math.floor(owed + 1e-3), Math.max(2, Math.ceil(speed))); owed -= n; if (owed > 2 * speed) { skipped += Math.floor(owed); owed = 0; } return n;
   }
 
+  const crash = error => error instanceof WebAssembly.RuntimeError || error instanceof RangeError && /stack/i.test(error.message); // the core stopped half way through something
   let pending = false;
   function tick(now) {
     if (!running) return; schedule();
@@ -73,16 +74,38 @@ function emulatorMain(scope) {
       if (!running) return;
       if (net) await net.tick(n); else for (let i = 0; i < n; i++) await field();
       if (visible) present(); housekeeping(performance.now());
-    }).catch(fail).finally(() => pending = false);
+    }).catch(error => { if (gpu.lost && !crash(error)) console.warn('during the loss', error); else fail(error); }).finally(() => pending = false);
   }
   const nextFrame = scope.requestAnimationFrame ? f => scope.requestAnimationFrame(f) : f => setTimeout(() => f(performance.now()), 4);
   function schedule() { const id = ++raf; nextFrame(t => { if (id == raf) tick(t); }); }
   function start() { if (running) return; running = true; lastRaf = 0; owed = 0; statTime = performance.now(); fields = 0; busyMs = 0; audioPort?.postMessage('resume'); schedule(); }
   function stop() { running = false; audioPort?.postMessage('pause'); }
-  function fail(error) { stop(); console.error(error); post({ t: 'error', message: String(error?.message || error) }); }
+  // whole: the console itself is unharmed, so the page may still keep this moment
+  function fail(error, whole = false) { stop(); console.error(error); post({ t: 'error', message: String(error?.message || error), whole }); }
+
+  // The browser has taken the graphics device away: memory ran low, a driver failed, or the phone slept for long. The
+  // console is unharmed. It goes on from its own copy of memory, on a new device. Runs inside lock(), between two fields.
+  const losses = [], rest = ms => new Promise(done => setTimeout(done, ms));
+  async function heal() {
+    if (!gpu.lost) return; const beat = setInterval(() => post({ t: 'alive' }), 1000), now = performance.now(); let trouble; post({ t: 'graphics', state: 'lost' });
+    try {
+      losses.push(now); while (losses[0] < now - 60000) losses.shift();
+      if (losses.length > 5) throw new Error('The graphics keep failing.'); // whatever is being drawn may be what breaks them
+      core?._web_gpu_lost();
+      const limit = Math.min(20000, 3000 + 2 * (gpu.openMs || 0)), late = () => rest(limit).then(() => { if (gpu.lost) throw new Error('No answer'); }); // the first time, everything was compiled as well
+      for (const wait of [0, 100, 300, 600, 1000, 2000, 3000]) {
+        await rest(wait); if (performance.now() - now > 2 * limit) break;
+        try { await Promise.race([gpu.open(), late()]); context?.configure(surface()); break; } catch (error) { trouble = error; console.warn('no graphics yet', error); }
+      }
+      if (gpu.lost) throw new Error("The graphics didn't come back. " + (trouble?.message || ''));
+    } catch (error) { post({ t: 'graphics', state: 'gone' }); throw error; } finally { clearInterval(beat); }
+    shown = -1; post({ t: 'graphics', state: 'back' });
+    net?.outOfStep('graphics'); // what the others have drawn in memory is missing here
+  }
+  const surface = () => ({ device: gpu.device, format: scope.navigator.gpu.getPreferredCanvasFormat(), alphaMode: 'opaque' });
 
   async function capture(width = 320) { // a small picture for save states and cartridge labels
-    if (!gpu.frame) return null; const shot = await gpu.capture(), w = width, h = Math.round(width * 3 / 4), out = new Uint8ClampedArray(w * h * 4), x0 = 8, y0 = 4, sw = shot.width - 16, sh = shot.height - 8;
+    const shot = await gpu.capture().catch(() => null); if (!shot) return null; const w = width, h = Math.round(width * 3 / 4), out = new Uint8ClampedArray(w * h * 4), x0 = 8, y0 = 4, sw = shot.width - 16, sh = shot.height - 8;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const sx = x0 + (x + 0.5) * sw / w | 0, sy = y0 + (y + 0.5) * sh / h | 0, a = (sy * shot.width + sx) * 4, b = a + 4, o = (y * w + x) * 4;
       for (let k = 0; k < 3; k++) out[o + k] = shot.data[a + k] + shot.data[b + k] >> 1; out[o + 3] = 255;
@@ -148,15 +171,17 @@ function emulatorMain(scope) {
     }
     limit() { return Math.min(this.maxPrediction, Math.max(1, Math.floor((1000 / fieldRate - 2) / Math.max(0.5, this.cost)) - 1)); }
 
+    outOfStep(reason) { this.paused = true; this.begged = performance.now(); post({ t: 'desync', frame: this.frame, reason }); } // waits for the host's copy, and asks again when none comes
+
     async tick(n) {
-      if (this.paused) { this.send(); return; }
+      if (this.paused) { if (this.begged && performance.now() - this.begged > 4000) this.outOfStep('still'); this.send(); return; }
       for (let i = 0; i < n; i++) {
         // the local controller takes effect "delay" frames from now, everywhere
         while (this.confirmed[this.me] < this.frame + this.delay) this.inputs[this.me][++this.confirmed[this.me] % Window] = pads[0];
         this.send();
         if (this.rollbackTo < this.frame) {
           const from = this.rollbackTo; this.rollbackTo = Infinity;
-          if (!await core.restore(from)) { post({ t: 'desync', frame: this.frame, reason: 'log' }); this.paused = true; return; }
+          if (!await core.restore(from)) return this.outOfStep('log');
           core._web_show(0); for (let f = from; f < this.frame; f++) { await this.simulate(f, f > from); core._web_audio_count(); } core._web_show(1); this.rolled += this.frame - from;
         }
         this.compare();
@@ -183,26 +208,33 @@ function emulatorMain(scope) {
     checksum(from, buffer) { const d = new DataView(buffer); this.theirs.set(from + ':' + d.getUint32(1), d.getUint32(5)); }
   }
 
+  // Save states carry their size and memory in front (state.cpp). Returns what is wrong with one, or nothing.
+  const memoryOf = state => { const d = new DataView(state.buffer, state.byteOffset, state.length); return d.byteLength > 32 && d.getUint32(0, true) == 0x4e363453 ? d.getUint32(16, true) * 8 : 0; };
+  async function insertState(state) { heap().set(state, core._web_state_data(state.length) >>> 0); const r = await core.state_load(); if (!r) core._web_recompiler(1); return !r ? null : r == 2 ? 'version' : 'damaged'; }
+
   const calls = {
     async init(m) {
       gpu = await N64GPU.create(scope.navigator?.gpu, m.shaders);
-      gpu.onlost = info => fail(new Error('The graphics device was lost: ' + info.message));
-      if (m.canvas) { view = m.canvas; context = view.getContext('webgpu'); context.configure({ device: gpu.device, format: scope.navigator.gpu.getPreferredCanvasFormat(), alphaMode: 'opaque' }); await gpu.initPresent(scope.navigator.gpu.getPreferredCanvasFormat()); }
+      gpu.onlost = why => { console.warn('graphics lost', why); lock(heal).catch(error => { if (running) fail(error, true); }); }; // when nothing runs, the next start tries again
+      if (m.canvas) { view = m.canvas; context = view.getContext('webgpu'); context.configure(surface()); await gpu.initPresent(scope.navigator.gpu.getPreferredCanvasFormat()); }
       audioPort = m.audioPort || null;
       core = await startCore(N64Core, { wasmBinary: m.wasm, print() {}, printErr: s => console.warn(s), noJSPI: m.noJSPI }, gpu);
       const info = gpu.adapter.info || {}; return { jspi: core.jspi, gpu: [info.vendor, info.architecture, info.description].filter(Boolean).join(' ') };
     },
-    async load(m) {
-      const rom = new Uint8Array(m.rom); heap().set(rom, core._web_rom(rom.length) >>> 0);
-      const code = core._web_load(m.region || 0, m.expansion === false ? 0 : 1); if (code) throw new Error('This file does not look like a Nintendo 64 cartridge.');
-      net = null; core._web_rollback(0); core._web_clock(m.clock ?? Math.floor(Date.now() / 1000) - new Date().getTimezoneOffset() * 60);
-      for (let p = 0; p < 4; p++) core._web_port(p, m.ports?.[p] ?? (p == 0 ? 1 : 0));
-      if (m.saves) writeSaves(m.saves); core._web_recompiler(1); core._web_power(); saveHash = ''; checkSaves(); gpu.blank(); shown = -1;
+    async load(m) { // the cartridge first and the kept moment after it, so that a moment that no longer fits costs nothing else
+      if (gpu.lost) await heal(); const rom = new Uint8Array(m.rom); let state = null, trouble = null;
+      if (m.state) try { state = await expand(m.state); } catch (error) { console.error('state', error); trouble = 'damaged'; }
+      const insert = big => {
+        heap().set(rom, core._web_rom(rom.length) >>> 0); const code = core._web_load(m.region || 0, big ? 1 : 0); if (code) throw new Error('This file does not look like a Nintendo 64 cartridge.');
+        net = null; core._web_rollback(0); core._web_clock(m.clock ?? Math.floor(Date.now() / 1000) - new Date().getTimezoneOffset() * 60);
+        for (let p = 0; p < 4; p++) core._web_port(p, m.ports?.[p] ?? (p == 0 ? 1 : 0));
+        if (m.saves) writeSaves(m.saves); core._web_recompiler(1); core._web_power(); saveHash = ''; checkSaves(); gpu.blank(); shown = -1;
+      }, wanted = m.expansion !== false, had = state && memoryOf(state); insert(had ? had > 4 << 20 : wanted); // a moment needs the memory the console had then
       const info = core._web_game_info(); fieldRate = (m.region ? m.region == 2 : info & 4) ? 50 : 59.94; times = [];
-      if (m.state) await calls.loadState({ data: m.state });
-      return { title: core.UTF8ToString(core._web_title()).trim(), id: core.UTF8ToString(core._web_game_id()), pak: !!(info & 1), rumble: !!(info & 2), pal: fieldRate == 50 };
+      if (state) { trouble = await insertState(state); if (trouble) insert(wanted); }
+      return { trouble, title: core.UTF8ToString(core._web_title()).trim(), id: core.UTF8ToString(core._web_game_id()), pak: !!(info & 1), rumble: !!(info & 2), pal: fieldRate == 50 };
     },
-    start() { start(); }, stop() { stop(); return chain; },
+    async start() { if (gpu.lost) try { await heal(); } catch (error) { return fail(error, true); } start(); }, ping() {}, stop() { stop(); return chain; },
     async reset() { core._web_power(); shown = -1; },
     speed(m) { speed = m.value; audioPort?.postMessage('flush'); }, video(m) { Object.assign(video, m.value); shown = -1; if (!running) present(); },
     size(m) { size = m.value; if (view) { view.width = size[0]; view.height = size[1]; shown = -1; if (gpu?.frame) present(); } },
@@ -210,18 +242,23 @@ function emulatorMain(scope) {
     saves() { return readSaves(); },
     async setSaves(m) { writeSaves(m.saves); core._web_power(); saveHash = ''; },
     async saveState() { const n = await core.state_save(), p = core._web_state_data(0) >>> 0; return { data: await squeeze(heap().slice(p, p + n)), shot: await capture() }; },
-    async loadState(m) { const data = await expand(m.data); heap().set(data, core._web_state_data(data.length) >>> 0); const r = await core.state_load(); if (r) throw new Error(r == 2 ? 'This save state is from another version or another memory setting.' : 'This save state is damaged.'); core._web_recompiler(1); shown = -1; if (gpu.frame && !running) present(); },
+    async loadState(m) {
+      const state = await expand(m.data).catch(() => { throw new Error('This save state is damaged.'); }), had = memoryOf(state), has = core._web_rdram_size();
+      if (had && had != has) throw new Error(`This save state was made with the Expansion Pak ${had > has ? 'on' : 'off'}. Change that in Settings, then start the game again.`);
+      const trouble = await insertState(state); if (trouble) throw new Error(trouble == 'version' ? 'This save state comes from another version of Prong.' : 'This save state is damaged.'); shown = -1; if (gpu.frame && !running) present();
+    },
     shot(m) { return capture(m.width); },
     sound(m) { audioPort = m.port; if (running) audioPort.postMessage('resume'); },
     netStart(m) { net = new Net(m); audioPort?.postMessage('flush'); }, netStop() { net = null; core._web_rollback(0); },
     netDelay(m) { if (net) net.maxPrediction = m.prediction; },
-    netGone(m) { if (net) net.gone[m.player] = true; }, netPause(m) { if (net) net.paused = m.value; },
+    netGone(m) { if (net) net.gone[m.player] = true; }, netPause(m) { if (net) { net.paused = m.value; net.begged = 0; } },
     netFrame() { return net ? net.frame : 0; },
     netChecksum() { return core._web_checksum(0) >>> 0; },
   };
   // These may not wait for the core: they carry live input.
   const instant = {
     pad(m) { pads[m.i] = m.v; }, net(m) { if (!net) return; const kind = new Uint8Array(m.data)[0]; if (kind == 1) net.receive(m.from, m.data); else if (kind == 2) net.checksum(m.from, m.data); }, visible(m) { visible = m.value; },
+    quit() { running = false; raf++; if (gpu) { gpu.onlost = null; try { gpu.device.destroy(); } catch {} } audioPort = null; }, // on the page, where there is no worker to end
   };
   // Plain memory only: Safari on iPhone can fail to read back a Blob made here.
   const joined = (parts, n) => { const all = new Uint8Array(n); let at = 0; for (const p of parts) { const b = p instanceof Uint8Array ? p : new Uint8Array(p); all.set(b, at); at += b.length; } return all; };
@@ -237,6 +274,6 @@ function emulatorMain(scope) {
   return async message => {
     const m = message; if (instant[m.t]) return instant[m.t](m);
     try { const r = m.t == 'init' || m.t == 'stop' ? await calls[m.t](m) : await lock(() => calls[m.t](m)); post({ t: 'reply', id: m.id, r }); }
-    catch (error) { console.error(m.t, error); post({ t: 'reply', id: m.id, e: String(error?.message || error) }); }
+    catch (error) { console.error(m.t, error); post({ t: 'reply', id: m.id, e: String(error?.message || error), broken: crash(error) }); }
   };
 }

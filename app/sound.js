@@ -15,10 +15,13 @@ const Sound = {
     if (isApple && !document.hidden) { if (!this.silence) { const a = this.silence = document.createElement('audio'); a.src = quiet(); a.loop = true; a.preload = 'auto'; a.setAttribute('playsinline', ''); a.setAttribute('x-webkit-airplay', 'deny'); a.disableRemotePlayback = true; a.title = 'Prong'; } if (this.silence.paused) this.silence.play().then(() => this.loud = true, () => {}); }
   },
   close() { this.wanted = false; this.silence?.pause(); this.context?.suspend().catch(() => {}); },
+  drop() { // the engine that fed this is gone
+    this.node?.port.postMessage({ end: true }); this.node?.disconnect(); this.node = this.queue = this.way = null; clearInterval(this.timer);
+  },
   async start() { // returns the port the engine writes to
-    if (!this.context) this.open(); if (!this.context) return null; const pipe = new MessageChannel(), code = document.getElementById('worklet').textContent; this.heard = false;
+    if (!this.context) this.open(); if (!this.context) return null; this.drop(); const pipe = new MessageChannel(), code = document.getElementById('worklet').textContent; this.heard = false;
     try {
-      await this.context.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+      await (this.module ??= this.context.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))).catch(error => { this.module = null; throw error; })); // once: its name can't be registered twice
       const node = this.node = new AudioWorkletNode(this.context, 'n64-audio', { numberOfInputs: 0, outputChannelCount: [2] }); node.port.onmessage = () => { this.heard = true; }; node.onprocessorerror = () => this.swap(); node.connect(this.context.destination); node.port.postMessage({ port: pipe.port1 }, [pipe.port1]); this.way = 'worklet';
     } catch { this.blocks(pipe.port1); }
     this.volume(); return pipe.port2;

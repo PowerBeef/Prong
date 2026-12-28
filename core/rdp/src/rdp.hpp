@@ -70,6 +70,7 @@ public:
 	void mark_written(uint32_t addr, uint32_t bytes);
 	uint32_t add_uniforms(const void *data, uint32_t bytes);
 	void submit();
+	void drop(); // forgets what was recorded for a device that is gone
 	bool empty() const { return !recorded; }
 	void note_pass() { recorded = true; }
 	uint32_t note_submitted_pass() { return ++passes; }

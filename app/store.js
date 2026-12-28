@@ -4,15 +4,19 @@ const Store = {
     return this.db ??= new Promise((done, fail) => {
       const r = indexedDB.open('prong', 1);
       r.onupgradeneeded = () => { for (const name of ['games', 'roms', 'saves', 'states', 'kv']) r.result.createObjectStore(name); };
-      r.onsuccess = () => done(r.result); r.onerror = () => fail(r.error);
-    }).catch(error => { this.db = null; this.memory ??= {}; throw error; });
+      r.onsuccess = () => { r.result.onclose = () => { this.db = null; }; this.worked = true; done(r.result); }; r.onerror = () => fail(r.error);
+    }).catch(error => { this.db = null; if (!this.worked) this.memory ??= {}; throw error; });
+  },
+  async once(store, mode, work) {
+    const db = await this.open();
+    return new Promise((done, fail) => { const tx = db.transaction(store, mode), q = work(tx.objectStore(store)); tx.oncomplete = () => done(q?.result); tx.onerror = tx.onabort = () => fail(tx.error || new Error('Storage is full.')); });
   },
   async run(store, mode, work) {
     try {
-      const db = await this.open();
-      return await new Promise((done, fail) => { const tx = db.transaction(store, mode), q = work(tx.objectStore(store)); tx.oncomplete = () => done(q?.result); tx.onerror = tx.onabort = () => fail(tx.error || new Error('Storage is full.')); });
+      try { return await this.once(store, mode, work); }
+      catch (error) { if (this.memory || isFull(error)) throw error; this.db?.then(d => d.close(), () => {}); this.db = null; return await this.once(store, mode, work); } // iPhones can drop the connection while the page sleeps
     } catch (error) { // private windows without storage still work, until the page closes
-      if (this.db) throw error; const m = (this.memory ??= {})[store] ??= new Map(), fake = { get: k => ({ result: m.get(k) }), put: (v, k) => (m.set(k, v), {}), delete: k => (m.delete(k), {}), getAll: () => ({ result: [...m.values()] }), getAllKeys: () => ({ result: [...m.keys()] }) };
+      if (!this.memory) throw error; const m = (this.memory ??= {})[store] ??= new Map(), fake = { get: k => ({ result: m.get(k) }), put: (v, k) => (m.set(k, v), {}), delete: k => (m.delete(k), {}), getAll: () => ({ result: [...m.values()] }), getAllKeys: () => ({ result: [...m.keys()] }) };
       return work(fake)?.result;
     }
   },
@@ -21,7 +25,16 @@ const Store = {
   remove(store, key) { return this.run(store, 'readwrite', s => s.delete(key)); },
   all(store) { return this.run(store, 'readonly', s => s.getAll()); },
   keys(store) { return this.run(store, 'readonly', s => s.getAllKeys()); },
+  // Puts the automatic moment of a game away. "aside" first moves the one that is there to a second place. Both or neither.
+  async moment(id, value, aside) {
+    const auto = id + ':auto', put = s => { s.put(value, auto); };
+    if (aside) try {
+      return await this.run('states', 'readwrite', s => { const old = s.get(auto), go = () => { if (old.result) s.put(old.result, id + ':earlier'); put(s); }; if (old.readyState) old.onsuccess = go; else go(); });
+    } catch (error) { console.warn('one moment only', error); } // no room for two, or the old one can't be read: then the newest alone
+    return this.run('states', 'readwrite', put);
+  },
 };
+const isFull = error => /quota|\bfull\b|no space/i.test(`${error?.name} ${error?.message}`);
 
 const settings = {
   shell: 'charcoal', dark: false, filter: 'sharp', trim: true, aspect: '4:3', volume: 1, expansion: true, touch: 'auto', size: 1, fade: 0.75, haptics: true, fixedStick: false, name: '', delay: 'auto', relay: '', pads: {}, layout: {}, seen: {},

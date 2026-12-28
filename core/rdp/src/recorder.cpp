@@ -69,6 +69,13 @@ void Recorder::submit()
 	passes = 0;
 }
 
+void Recorder::drop()
+{
+	top = DynamicBase;
+	uniforms = passes = 0;
+	recorded = true; // the next submission carries the tables at the front to the new device
+}
+
 void Recorder::upload_pages(uint32_t page, uint32_t count)
 {
 	using namespace Memory;

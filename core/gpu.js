@@ -3,24 +3,46 @@
 class N64GPU {
   static async create(gpu, shaders, options = {}) {
     if (!gpu) throw new Error('WebGPU is not available');
-    const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
-    if (!adapter) throw new Error('No WebGPU adapter');
-    const device = await adapter.requestDevice();
-    const self = new N64GPU(gpu, device, adapter);
-    await self.init(shaders, options);
+    const self = new N64GPU(gpu, shaders, options);
+    await self.open();
     return self;
   }
 
-  constructor(gpu, device, adapter) {
-    this.gpu = gpu; this.device = device; this.adapter = adapter; this.queue = device.queue;
-    this.encoder = null; this.compute = null; this.passes = 0;
+  constructor(gpu, shaders, options) {
+    this.gpu = gpu; this.shaders = shaders; this.options = options; this.lost = true;
     this.stats = { passes: 0, submits: 0, readbacks: 0, readbackMs: 0, copies: 0 };
-    device.lost.then(info => this.onlost?.(info));
-    device.addEventListener?.('uncapturederror', e => { console.error('WebGPU:', e.error.message); this.onerror?.(e.error.message); });
+    this.frameInfo = { visible: false, field: 0, height: 240, serial: 0 };
+    // The core calls these in the middle of a field, where an exception would leave it half way through. So without a
+    // device they do nothing, and a browser that throws because it has just taken the device away counts as having said so.
+    for (const name of ['copy', 'pass', 'scanout', 'submit', 'logPages', 'logTmem', 'writeTmem']) {
+      const work = this[name];
+      this[name] = (...a) => {
+        if (this.lost) return;
+        try { return work.apply(this, a); } catch (error) { console.error(name, error); this.lose(String(error?.message || error)); }
+      };
+    }
   }
 
-  async init(shaders, { rdramBytes = 8 << 20 } = {}) {
-    this.shaders = shaders;
+  // Asks for a device and puts everything on it. This is also the way back after a device was lost: all it held is gone.
+  // A later call takes over from one that the browser never finishes.
+  async open() {
+    const turn = this.turn = (this.turn || 0) + 1, t = performance.now(), current = () => { if (turn != this.turn) throw new Error('Too late'); };
+    const adapter = await this.gpu.requestAdapter({ powerPreference: 'high-performance' }); current();
+    if (!adapter) throw new Error('No WebGPU adapter');
+    const device = await adapter.requestDevice(), old = this.device; let gone = null; current();
+    this.adapter = adapter; this.device = device; this.queue = device.queue;
+    this.encoder = this.compute = this.frame = this.frameView = this.presentGroup = this.undo = this.undoTmem = null; this.early = [];
+    try { old?.destroy(); } catch {}
+    device.lost.then(info => { gone = info; if (this.device == device) this.lose(info.message || info.reason); });
+    device.addEventListener?.('uncapturederror', e => { console.error('WebGPU:', e.error.message); this.onerror?.(e.error.message); });
+    await this.init(this.shaders, this.options, current); if (this.format) await this.initPresent(this.format, current);
+    if (gone) throw new Error('The graphics device went away again. ' + gone.message);
+    this.lost = false; this.frameInfo.visible = false; this.frameInfo.serial++; this.openMs = Math.max(this.openMs || 0, performance.now() - t);
+  }
+
+  lose(why) { if (this.lost) return; this.lost = true; this.onlost?.(why); }
+
+  async init(shaders, { rdramBytes = 8 << 20 } = {}, current) {
     const d = this.device, U = GPUBufferUsage, C = GPUShaderStage.COMPUTE, F = GPUShaderStage.FRAGMENT;
     const buffer = (label, size, usage) => d.createBuffer({ label, size, usage });
     const S = U.STORAGE | U.COPY_DST | U.COPY_SRC;
@@ -58,7 +80,7 @@ class N64GPU {
         { binding: 7, resource: { buffer: t.uniforms, size: 256 } }] });
       return { pipeline, group };
     };
-    [this.pTmem, this.pSpan, this.pBin, this.pShade, this.pFilter, this.pScale] = await Promise.all([
+    const all = await Promise.all([
       make('tmem_update', shaders.tmem_update, [[0, t.vram, ro], [1, t.tmem, rw], [2, t.instances, rw], [3, t.state, ro]]),
       make('span_setup', shaders.span_setup, [[3, t.state, ro], [4, t.spans, rw]]),
       make('tile_binning', shaders.tile_binning_combined, [[3, t.state, ro], [5, t.bins, rw], [6, t.coarse, rw]]),
@@ -66,7 +88,7 @@ class N64GPU {
       make('vi_filter', shaders.vi_filter, [[0, t.vram, ro], [1, t.hidden, ro], [2, t.fetched, rw]]),
       scale(),
     ]);
-    this.frame = null; this.frameInfo = { visible: false, field: 0, height: 240, serial: 0 };
+    current?.(); [this.pTmem, this.pSpan, this.pBin, this.pShade, this.pFilter, this.pScale] = all;
   }
 
   begin() { return this.encoder ??= this.device.createCommandEncoder(); }
@@ -121,48 +143,50 @@ class N64GPU {
     if (this.encoder) { this.queue.submit([this.encoder.finish()]); this.encoder = null; this.stats.submits++; }
   }
 
-  // Copies RDRAM the GPU owns back into the core. The core waits (JSPI) or the caller does.
+  // Copies RDRAM the GPU owns back into the core. The core waits (JSPI) or the caller does. When the device goes away
+  // meanwhile, the copy arrives without data, and the core goes on with the older contents it has.
   startCopy(b, first, bytes) {
-    const d = this.device, size = bytes + bytes / 8; b ??= d.createBuffer({ label: 'copy', size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-    const e = d.createCommandEncoder(); e.copyBufferToBuffer(this.vram, first, b, 0, bytes); e.copyBufferToBuffer(this.hidden, first / 8, b, bytes, bytes / 8); this.queue.submit([e.finish()]);
-    const copy = { buffer: b, first, bytes, here: false }; copy.arrives = b.mapAsync(GPUMapMode.READ, 0, size).then(() => { copy.here = true; copy.data = new Uint8Array(b.getMappedRange(0, size)); }, () => {}); return copy;
+    const copy = { buffer: b, first, bytes, here: true, data: null, arrives: Promise.resolve() }; if (this.lost) return copy;
+    try {
+      const d = this.device, size = bytes + bytes / 8; b = copy.buffer ??= d.createBuffer({ label: 'copy', size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+      const e = d.createCommandEncoder(); e.copyBufferToBuffer(this.vram, first, b, 0, bytes); e.copyBufferToBuffer(this.hidden, first / 8, b, bytes, bytes / 8); this.queue.submit([e.finish()]);
+      copy.here = false; copy.arrives = b.mapAsync(GPUMapMode.READ, 0, size).then(() => { copy.data = new Uint8Array(b.getMappedRange(0, size)); }).catch(() => {}).then(() => { copy.here = true; });
+    } catch (error) { console.error('copy', error); copy.here = true; this.lose(String(error?.message || error)); }
+    return copy;
   }
 
   // A copy started before anybody asks for it. By the time the console's CPU looks, it is usually here.
   prefetch(slot, first, bytes) {
-    const old = (this.early ??= [])[slot]; let b = old?.kept ? null : old?.buffer; if (b && old.here && b.size >= bytes + bytes / 8) b.unmap(); else { b?.destroy(); b = null; }
+    const old = (this.early ??= [])[slot]; let b = old?.kept ? null : old?.buffer; if (b && old.data && b.size >= bytes + bytes / 8) b.unmap(); else { b?.destroy(); b = null; }
     this.early[slot] = this.startCopy(b, first, bytes); this.noteVersions?.(this.early[slot]);
   }
 
-  take(copy, first, bytes, rdram, hidden) {
-    if (!copy.data) return; const at = first - copy.first, heap = this.heap(); heap.set(copy.data.subarray(at, at + bytes), rdram); this.spreadHidden(heap, hidden, copy.data.subarray(copy.bytes + at / 8, copy.bytes + (at + bytes) / 8)); this.stats.early = (this.stats.early || 0) + 1;
+  place(copy, first, bytes, rdram, hidden) {
+    if (!copy.data?.length) return false; const at = first - copy.first, heap = this.heap(); heap.set(copy.data.subarray(at, at + bytes), rdram);
+    this.spreadHidden(heap, hidden, copy.data.subarray(copy.bytes + at / 8, copy.bytes + (at + bytes) / 8)); return true;
   }
+
+  take(copy, first, bytes, rdram, hidden) { if (this.place(copy, first, bytes, rdram, hidden)) this.stats.early = (this.stats.early || 0) + 1; }
 
   async waitEarly(slot, first, bytes, rdram, hidden) { const t = performance.now(), copy = this.early[slot]; if (!copy.here) await copy.arrives; this.take(copy, first, bytes, rdram, hidden); this.stats.readbackMs += performance.now() - t; }
 
   spreadHidden(heap, hidden, packed) { const words = new Uint32Array(heap.buffer, hidden, packed.length), spread = N64GPU.spread; for (let i = 0; i < packed.length; i++) words[i] = spread[packed[i]]; }
 
   async readback(first, bytes, rdram, hidden) {
-    const t = performance.now(), d = this.device, hb = bytes / 8;
-    const b = d.createBuffer({ size: bytes + hb, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-    const e = d.createCommandEncoder();
-    e.copyBufferToBuffer(this.vram, first, b, 0, bytes); e.copyBufferToBuffer(this.hidden, first / 8, b, bytes, hb);
-    this.queue.submit([e.finish()]);
-    await b.mapAsync(GPUMapMode.READ);
-    const data = new Uint8Array(b.getMappedRange()), heap = this.heap();
-    heap.set(data.subarray(0, bytes), rdram);
-    this.spreadHidden(heap, hidden, data.subarray(bytes));
-    b.unmap(); b.destroy();
+    const t = performance.now(), copy = this.startCopy(null, first, bytes); await copy.arrives;
+    this.place(copy, first, bytes, rdram, hidden); copy.buffer?.destroy();
     this.stats.readbacks++; this.stats.readbackMs += performance.now() - t;
   }
 
-  async initPresent(format) {
-    const d = this.device, module = d.createShaderModule({ label: 'present', code: this.shaders.present });
-    this.pPresent = await d.createRenderPipelineAsync({ label: 'present', layout: 'auto', vertex: { module, entryPoint: 'vertex' }, fragment: { module, entryPoint: 'fragment', targets: [{ format }] } });
-    this.presentUniforms = d.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); this.sampler = d.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  async initPresent(format, current) {
+    this.format = format; const d = this.device, module = d.createShaderModule({ label: 'present', code: this.shaders.present });
+    const pipeline = await d.createRenderPipelineAsync({ label: 'present', layout: 'auto', vertex: { module, entryPoint: 'vertex' }, fragment: { module, entryPoint: 'fragment', targets: [{ format }] } });
+    current?.(); this.pPresent = pipeline; this.presentUniforms = d.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); this.sampler = d.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   }
 
-  present(context, { filter = 'sharp', trim = true }) {
+  present(context, video) { if (!this.lost) try { this.show(context, video); } catch (error) { console.error('present', error); this.lose(String(error?.message || error)); } }
+
+  show(context, { filter = 'sharp', trim = true }) {
     const target = context.getCurrentTexture(), d = this.device, f = this.frameInfo, show = this.frame && f.visible, h = this.frame?.height || 240;
     const e = d.createCommandEncoder(), r = e.beginRenderPass({ colorAttachments: [{ view: target.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
     if (show) {
@@ -191,8 +215,10 @@ class N64GPU {
 
   writeTmem(data) { this.queue.writeBuffer(this.tmem, 0, this.heap(), data, 4096); }
 
-  async fetchTmem() {
-    const b = this.device.createBuffer({ size: 4096, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), e = this.device.createCommandEncoder();
+  async fetchTmem() { return await this.texels().catch(() => null) || new Uint8Array(4096); } // empty when there is nobody to ask
+
+  async texels() {
+    if (this.lost) return null; const b = this.device.createBuffer({ size: 4096, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), e = this.device.createCommandEncoder();
     e.copyBufferToBuffer(this.tmem, 0, b, 0, 4096); this.endCompute(); if (this.encoder) { this.queue.submit([this.encoder.finish()]); this.encoder = null; } this.queue.submit([e.finish()]); await b.mapAsync(GPUMapMode.READ); const data = new Uint8Array(b.getMappedRange()).slice(); b.destroy(); return data;
   }
 
@@ -200,7 +226,7 @@ class N64GPU {
 
   // RGBA of the last picture, for tests and screenshots.
   async capture() {
-    const h = this.frame.height, d = this.device;
+    if (this.lost || !this.frame) return null; const h = this.frame.height, d = this.device;
     const b = d.createBuffer({ size: 2560 * h, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), e = d.createCommandEncoder();
     e.copyTextureToBuffer({ texture: this.frame }, { buffer: b, bytesPerRow: 2560 }, [640, h]); this.queue.submit([e.finish()]);
     await b.mapAsync(GPUMapMode.READ); const data = new Uint8Array(b.getMappedRange()).slice(); b.destroy();
@@ -215,8 +241,7 @@ async function startCore(factory, options, gpu) {
   const wasm = options.wasmModule ?? await WebAssembly.compile(options.wasmBinary);
   let memory; const calls = {};
   const core = await factory({ ...options, wasmBinary: undefined, gpu, instantiateWasm(imports, done) {
-    if (jspi && gpu) for (const ns of Object.values(imports)) if ('gpu_readback' in ns)
-{
+    if (jspi && gpu) for (const ns of Object.values(imports)) if ('gpu_readback' in ns) {
       ns.gpu_readback = new WebAssembly.Suspending((first, bytes, rdram, hidden) => gpu.readback(first >>> 0, bytes >>> 0, rdram >>> 0, hidden >>> 0));
       ns.gpu_early = new WebAssembly.Suspending((slot, first, bytes, rdram, hidden) => gpu.early[slot].here ? gpu.take(gpu.early[slot], first >>> 0, bytes, rdram >>> 0, hidden >>> 0) : gpu.waitEarly(slot, first >>> 0, bytes, rdram >>> 0, hidden >>> 0));
       ns.gpu_tmem = new WebAssembly.Suspending((data, write) => write ? gpu.writeTmem(data >>> 0) : gpu.readTmem(data >>> 0));
@@ -241,9 +266,10 @@ async function startCore(factory, options, gpu) {
         const again = async mark => {
           for (let tries = 0; missed && tries < 24; tries++) { await missed.arrives; if (!x.web_restore(frame)) break; x.web_audio_rewind(mark); attempt(); }
           missed = null; done();
-        }, done = () => { for (const c of log) { c.kept = false; if (!gpu.early?.includes(c)) c.buffer.destroy(); } log.length = 0; };
+        }, done = () => { for (const c of log) { c.kept = false; if (!gpu.early?.includes(c)) c.buffer?.destroy(); } log.length = 0; };
         calls.run = () => { if (!shared) { if (!ready) { x.web_rollback(1); ready = true; frame = 0; } x.web_snapshot(++frame); } for (const c of gpu.early || []) c?.versions?.fill(0); const mark = x.web_audio_mark(); attempt(); if (missed) return again(mark); if (log.length) done(); };
         calls.snapshot = f => { frame = f; return x.web_snapshot(f); }; calls.restore = f => { frame = f; return x.web_restore(f); };
+        calls._web_gpu_lost = () => { ready = false; x.web_gpu_lost(); };
         calls._web_rollback = on => { shared = !!on; ready = false; x.web_rollback(on); }; calls._web_power = () => { ready = false; if (!shared) x.web_rollback(0); x.web_power(); };
         const settle = async () => {
           x.web_flush(); const owner = x.web_page_owner() >>> 0, rdram = x.web_rdram() >>> 0, hidden = x.web_hidden() >>> 0, mine = page => heap()[owner + page] == 2;

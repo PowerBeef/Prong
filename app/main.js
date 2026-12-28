@@ -8,12 +8,14 @@ const oops = error => { console.error(error); toast(error?.message || String(err
 const isPhone = matchMedia('(pointer:coarse)').matches, isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1;
 
 function sheet(title, html, bind, closed) {
-  const d = $('sheet'); d.querySelector('h2').textContent = title; const body = $('sheetBody'); body.innerHTML = html; body.scrollTop = 0; sheet.closed = closed; bind?.(body); if (!d.open) { d.showModal(); d.querySelector('h2').focus({ preventScroll: true }); } return body;
+  const d = $('sheet'); d.querySelector('h2').textContent = title; const body = $('sheetBody'); body.innerHTML = html; body.onclick = null; body.scrollTop = 0; sheet.closed = closed; bind?.(body); if (!d.open) { d.showModal(); d.querySelector('h2').focus({ preventScroll: true }); } return body;
 }
 $('sheet').addEventListener('close', () => { const f = sheet.closed; sheet.closed = null; f?.(); });
 $('sheet').addEventListener('click', e => { if (e.target == $('sheet')) $('sheet').close(); });
 const closeSheet = () => $('sheet').open && $('sheet').close();
-const act = (body, map) => body.addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b && map[b.dataset.do]) Promise.resolve(map[b.dataset.do](b)).catch(oops); });
+// What the buttons of the open sheet do. The body stays the same element for every sheet, so this takes the place of what was there:
+// listeners that add up would also answer for sheets closed long ago.
+const act = (body, map) => body.onclick = e => { const b = e.target.closest('[data-do]'); if (b && map[b.dataset.do]) Promise.resolve(map[b.dataset.do](b)).catch(oops); };
 
 // A cartridge of clear plastic. Its label is the last thing you saw in the game, or stripes made from its name.
 const Inks = [['#1b1f5e', '#ff5d5d', '#ff9f45', '#ffd64f'], ['#0c3a44', '#12a594', '#7bdcb5', '#f7e27a'], ['#34125f', '#8f43ee', '#ff5fa2', '#ffb25e'], ['#0b2a63', '#2f7bff', '#5fd0ff', '#eaf4ff'], ['#4a0f22', '#f0384a', '#ff8a5c', '#ffd9a8'], ['#0f3322', '#1fae5c', '#a8e06a', '#fff0a6'], ['#20214a', '#6d7cff', '#c77dff', '#ff9ecb'], ['#3d1d08', '#ff7b1c', '#ffc23d', '#fff0cc']];
@@ -41,33 +43,34 @@ function glowOf(game) {
 let games = [];
 async function showLibrary() {
   games = (await Store.all('games').catch(() => []) || []).sort((a, b) => (b.played || b.added) - (a.played || a.added)); const list = [...games]; if (!list.some(g => g.id == Demo.id)) list.push(Demo);
-  const first = list[0], resume = first && await Store.get('states', first.id + ':auto').catch(() => null);
+  const first = list[0], resume = first && await momentOf(first);
   glowOf(first); $('slot').innerHTML = `${cartridge(first, true)}<div class="mouth"><strong>${esc(first.name)}</strong><small>${first.played ? 'Last played ' + ago(first.played) : first.id == Demo.id ? 'A small game to try the controls with, for one to four players' : 'Ready to play'}</small><div class="row"><button class="accent" id="play">${resume ? 'Continue' : 'Play'}</button><button id="more">More</button></div></div>`;
-  $('slot').querySelector('.cart').onclick = $('play').onclick = () => play(first, { resume: !!resume }).catch(oops); $('more').onclick = () => gameSheet(first);
+  $('slot').querySelector('.cart').onclick = $('play').onclick = () => play(first, { resume: resume && 'auto' }).catch(oops); $('more').onclick = () => gameSheet(first);
   $('shelf').innerHTML = list.slice(1).map((g, i) => `<button data-i="${i + 1}">${cartridge(g)}<span>${esc(g.name)}</span></button>`).join('');
   if (!games.length) $('shelf').innerHTML = '<p class="hint">Your own cartridges go here. Add the files you made from them (.z64, .n64, .v64 or .zip). They stay on this device.</p>';
   for (const b of $('shelf').querySelectorAll('button')) b.onclick = () => gameSheet(list[b.dataset.i]);
 }
 function gameSheet(game) {
-  Promise.all(['auto', 1, 2, 3].map(k => Store.get('states', game.id + ':' + k).catch(() => null))).then(states => {
-    const auto = states[0], own = game.id != Demo.id;
-    sheet(game.name, `<div class="list"><button class="accent" data-do="play">${auto ? `Continue from ${ago(auto.time)}` : 'Play'}</button>${auto ? '<button data-do="fresh">Start from the title screen</button>' : ''}<button data-do="together">Play together online</button></div>
+  Promise.all([momentOf(game), momentOf(game, 'earlier')]).then(([auto, earlier]) => {
+    const own = game.id != Demo.id;
+    sheet(game.name, `<div class="list"><button class="accent" data-do="play">${auto ? `Continue from ${ago(auto.time)}` : 'Play'}</button>${earlier ? `<button data-do="earlier">An earlier moment, from ${ago(earlier.time)}</button>` : ''}${auto ? '<button data-do="fresh">Start from the title screen</button>' : ''}<button data-do="together">Play together online</button></div>
       ${own ? `<h3>This cartridge</h3><div class="list"><button data-do="rename">Rename</button><button data-do="export">Save its game data to a file</button><button data-do="import">Load game data from a file</button><button data-do="remove">Remove from this device</button></div>` : ''}`, body => act(body, {
-      play: () => { closeSheet(); return play(game, { resume: !!auto }); }, fresh: () => { closeSheet(); return play(game, {}); }, together: () => togetherSheet(game),
+      play: () => { closeSheet(); return play(game, { resume: auto && 'auto' }); }, earlier: () => { closeSheet(); return play(game, { resume: 'earlier' }); }, fresh: () => { closeSheet(); return play(game, {}); }, together: () => togetherSheet(game),
       rename: () => sheet('Rename', `<input class="field" id="newName" value="${esc(game.name)}" maxlength="60"><p></p><button class="accent" data-do="ok">Save name</button>`, b => act(b, { async ok() { game.name = $('newName').value.trim() || game.name; await Store.put('games', game.id, game); closeSheet(); showLibrary(); } })),
-      async export() { const saves = await Store.get('saves', game.id); if (!saves) return toast('This game has not saved anything yet.'); download(new Blob([JSON.stringify({ prong: 1, game: game.name, id: game.id, saves: Object.fromEntries(Object.entries(saves).map(([k, v]) => [k, base64url.to8(v)])) })], { type: 'application/json' }), game.name + ' saves.json'); },
+      async export() { const saves = Unstored.get(game.id) ?? await Store.get('saves', game.id); if (!saves) return toast('This game has not saved anything yet.'); exportSaves(game, saves); },
       import: () => pick(async file => { await importSaves(game, file); toast('Game data loaded. The next start uses it.'); }),
-      remove: () => sheet(`Remove ${game.name}?`, `<p class="lead">The cartridge file, its saves and its save states are deleted from this device. This can't be undone.</p><div class="two"><button data-do="no">Keep it</button><button class="accent stop" data-do="yes">Remove</button></div>`, b => act(b, { no: closeSheet, async yes() { for (const s of ['games', 'roms', 'saves']) await Store.remove(s, game.id); for (const k of ['auto', 1, 2, 3]) await Store.remove('states', game.id + ':' + k); closeSheet(); showLibrary(); toast('Removed.'); } })),
+      remove: () => sheet(`Remove ${game.name}?`, `<p class="lead">The cartridge file, its saves and its save states are deleted from this device. This can't be undone.</p><div class="two"><button data-do="no">Keep it</button><button class="accent stop" data-do="yes">Remove</button></div>`, b => act(b, { no: closeSheet, async yes() { Unstored.delete(game.id); for (const s of ['games', 'roms', 'saves']) await Store.remove(s, game.id); for (const k of ['auto', 'earlier', 'old', 1, 2, 3]) await Store.remove('states', game.id + ':' + k); closeSheet(); showLibrary(); toast('Removed.'); } })),
     }));
   }).catch(oops);
 }
 base64url.to8 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192)); return btoa(s); };
 base64url.from8 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+function exportSaves(game, saves) { return download(new Blob([JSON.stringify({ prong: 1, game: game.name, id: game.id, saves: Object.fromEntries(Object.entries(saves).map(([k, v]) => [k, base64url.to8(v)])) })], { type: 'application/json' }), game.name + ' saves.json'); }
 async function importSaves(game, file) {
   const bytes = await bytesOf(file), saves = await Store.get('saves', game.id) || {};
   if (bytes[0] == 123) { const j = JSON.parse(untext.decode(bytes)); if (!j.prong) throw new Error('This file holds no game data.'); if (j.id != game.id) throw new Error(`This is game data for ${j.game}.`); for (const [k, v] of Object.entries(j.saves)) saves[k] = base64url.from8(v); }
   else { const kind = /\.eep$/i.test(file.name) ? 'eeprom' : /\.sra$/i.test(file.name) ? 'ram' : /\.fla$/i.test(file.name) ? 'flash' : /\.(mpk|pak)$/i.test(file.name) ? 'pak1' : null; if (!kind) throw new Error('Use a file saved by Prong, or one that ends in .eep, .sra, .fla or .mpk.'); saves[kind] = bytes; }
-  await Store.put('saves', game.id, saves); await Store.remove('states', game.id + ':auto');
+  await Store.put('saves', game.id, saves); Unstored.delete(game.id); await Store.remove('states', game.id + ':auto');
 }
 function download(blob, name) {
   const file = new File([blob], name, { type: blob.type }); if (isPhone && navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] }).catch(() => {});
@@ -83,59 +86,122 @@ addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', 
 
 // ---- the engine: a worker, or this thread where workers can't draw ----
 const Engine = {
+  turn: 0, broken: false, waiting: new Map(), limits: { stop: 5, saves: 5, ping: 5, saveState: 7, init: 90, other: 30 }, // how many seconds without a sign of life mean that it hangs
   async start() {
+    const turn = this.turn, hear = m => { if (turn == this.turn) this.message(m); };
     return this.ready ??= (async () => {
       if (!navigator.gpu) throw new Error(isApple ? 'Prong needs iOS 26 or later, because it draws with WebGPU.' : 'Prong needs a browser with WebGPU, such as a current Chrome.');
       const parts = JSON.parse(document.getElementById('engine-parts').textContent), wasm = await unpack('core-wasm'), shaders = JSON.parse(untext.decode(await unpack('shaders'))), source = untext.decode(await unpack('engine'));
-      this.waiting = new Map(); this.next = 1; let audio = null; try { audio = await Sound.start(); } catch (error) { console.warn('no sound', error); toast('This browser gives no sound.'); }
+      this.next = 1; let audio = null; try { audio = await Sound.start(); } catch (error) { console.warn('no sound', error); toast('This browser gives no sound.'); }
       const canvas = $('screen'); let result;
       const boot = async worker => {
-        if (worker) { const url = URL.createObjectURL(new Blob([source + '\nself.onmessage=emulatorMain(self.__scope={postMessage:(m,t)=>self.postMessage(m,t),navigator:self.navigator,requestAnimationFrame:self.requestAnimationFrame?.bind(self)});const h=self.onmessage;self.onmessage=e=>h(e.data);'], { type: 'text/javascript' })); this.worker = new Worker(url); this.worker.onmessage = e => this.message(e.data); this.worker.onerror = e => this.message({ t: 'error', message: e.message }); this.post = (m, t) => this.worker.postMessage(m, t || []); }
-        else { const run = new Function(source + '\nreturn emulatorMain;')()({ postMessage: m => queueMicrotask(() => this.message(m)), navigator, requestAnimationFrame: requestAnimationFrame.bind(window) }); this.post = m => run(m); }
-        const view = worker ? canvas.transferControlToOffscreen() : canvas; return this.call('init', { canvas: view, wasm, shaders, audioPort: audio, noJSPI: parts.noJSPI }, worker ? [view, ...(audio ? [audio] : [])] : []);
+        if (worker) { const url = URL.createObjectURL(new Blob([source + '\nself.onmessage=emulatorMain(self.__scope={postMessage:(m,t)=>self.postMessage(m,t),navigator:self.navigator,requestAnimationFrame:self.requestAnimationFrame?.bind(self)});const h=self.onmessage;self.onmessage=e=>h(e.data);'], { type: 'text/javascript' })); this.worker = new Worker(url); this.worker.onmessage = e => hear(e.data); this.worker.onerror = e => hear({ t: 'error', message: e.message }); this.post = (m, t) => this.worker.postMessage(m, t || []); }
+        else { const run = new Function(source + '\nreturn emulatorMain;')()({ postMessage: m => queueMicrotask(() => hear(m)), navigator, requestAnimationFrame: requestAnimationFrame.bind(window) }); this.post = m => run(m); }
+        this.pulse = setInterval(() => this.beat(), 500); const view = worker ? canvas.transferControlToOffscreen() : canvas; return this.call('init', { canvas: view, wasm, shaders, audioPort: audio, noJSPI: parts.noJSPI }, worker ? [view, ...(audio ? [audio] : [])] : []);
       };
       const canWork = 'transferControlToOffscreen' in canvas && !parts.page && await this.probe(); result = await boot(canWork); this.info = { ...result, worker: canWork }; return this;
-    })().catch(error => { this.ready = null; throw error; });
+    })().catch(error => { if (turn == this.turn) this.restart(); throw /adapter/.test(error.message) ? new Error("This browser doesn't hand out its graphics right now. Close other tabs, or close Prong and open it again.") : error; });
+  },
+  // Lets go of an engine that has failed or doesn't answer, so that the next start makes a new one.
+  restart() {
+    this.turn++; try { if (this.worker) this.worker.terminate(); else this.post?.({ t: 'quit' }); } catch {}
+    this.giveUp(new Error('The engine was started again.')); this.ready = this.worker = this.post = this.info = Player.stat = null; this.broken = false; clearInterval(this.pulse); Sound.drop();
+    const old = $('screen'); old.replaceWith(old.cloneNode()); arrange.last = null; // a canvas can only be handed over once
+  },
+  giveUp(error) { const all = [...this.waiting.values()]; this.waiting.clear(); for (const w of all) w.fail(error); },
+  // Twice a second. Counting beats instead of time leaves out what the page has slept through.
+  beat() {
+    this.quiet++; let hangs = false; for (const w of this.waiting.values()) if (--w.left <= 0) hangs = true;
+    if (hangs) this.message({ t: 'error', message: "The engine doesn't answer any more." });
+    else if (this.quiet == 10 && Player.running && !document.hidden) this.call('ping').catch(() => {}); // it reports every second while a game runs
   },
   probe() { return new Promise(done => { try { const w = new Worker(URL.createObjectURL(new Blob(['navigator.gpu?navigator.gpu.requestAdapter().then(a=>postMessage(!!a&&"OffscreenCanvas" in self&&!!new OffscreenCanvas(1,1).getContext("webgpu")),()=>postMessage(false)):postMessage(false)']))); w.onmessage = e => { w.terminate(); done(e.data); }; w.onerror = () => done(false); setTimeout(() => done(false), 3000); } catch { done(false); } }); },
-  call(t, m = {}, transfer) { return new Promise((done, fail) => { const id = this.next++; this.waiting.set(id, [done, fail]); this.post({ ...m, t, id }, transfer); }); },
+  call(t, m = {}, transfer) {
+    return new Promise((done, fail) => {
+      if (!this.post || this.broken) return fail(new Error('The engine is not running.'));
+      const id = this.next++, limit = 2 * (this.limits[t] || this.limits.other); this.waiting.set(id, { done, fail, limit, left: limit }); this.post({ ...m, t, id }, transfer);
+    });
+  },
   send(t, m) { this.post?.({ ...m, t }); },
-  message(m) { if (m.t == 'reply') { const w = this.waiting.get(m.id); this.waiting.delete(m.id); m.e ? w[1](new Error(m.e)) : w[0](m.r); } else this.on?.[m.t]?.(m); },
+  message(m) {
+    this.quiet = 0; for (const w of this.waiting.values()) w.left = w.limit;
+    if (m.t == 'error' && !m.whole) { this.broken = true; this.giveUp(new Error(m.message)); } if (m.t != 'reply') return this.on[m.t]?.(m);
+    const w = this.waiting.get(m.id); this.waiting.delete(m.id); m.e ? w?.fail(new Error(m.e)) : w?.done(m.r); if (m.broken) this.message({ t: 'error', message: m.e });
+  },
 };
 async function unpack(id) { const s = document.getElementById(id).textContent, raw = base64url.from8(s.trim()); return through(raw, new DecompressionStream('gzip')); }
 
 // ---- playing ----
 const Player = { game: null, running: false, speed: 1 };
+// Kept moments of a game: "auto" is the newest, "earlier" the last one of the time before, "old" one that could not be opened.
+const momentOf = (game, slot = 'auto') => Store.get('states', game.id + ':' + slot).catch(() => null);
+const Unstored = new Map(); // what a game saved and this device refused to store: tried again, and offered as a file
 const touch = new TouchController($('touch'));
 Pads.send = (i, v) => Engine.send('pad', { i, v });
 async function loadGame(game, { state, saves, ports, clock, region } = {}) {
   const rom = game.id == Demo.id ? await unpack('demo-rom') : await Cart.rom(game.id);
-  const info = await Engine.call('load', { rom, state, saves: saves ?? await Store.get('saves', game.id), ports, clock, region, expansion: settings.expansion }); Player.game = game; Player.info = info; return info;
+  const info = await Engine.call('load', { rom, state, saves: saves ?? Unstored.get(game.id) ?? await Store.get('saves', game.id), ports, clock, region, expansion: settings.expansion }); Player.game = game; Player.info = info; Player.kept = false; return info;
 }
-async function play(game, { resume } = {}) {
-  showPlayer(); $('hint').classList.add('boot'); $('hint').textContent = Engine.ready ? 'Starting' : 'Preparing the graphics. The first start takes a little longer.';
+async function play(game, { resume } = {}) { // resume: which kept moment to go on from
+  Player.busy = true; showPlayer(); $('hint').classList.add('boot'); $('hint').textContent = Engine.ready && !Engine.broken ? 'Starting' : 'Preparing the graphics. The first start takes a little longer.';
+  let moment = resume ? await momentOf(game, resume) : null, info, trouble = resume && !moment ? 'damaged' : null;
   try {
-    await Engine.start(); Player.borrowed = false; const state = resume ? (await Store.get('states', game.id + ':auto'))?.data : null; await configure(); await loadGame(game, { state, ports: portKinds() });
-    if (game.id != Demo.id) { game.played = Date.now(); await Store.put('games', game.id, game); } else Demo.played = Date.now();
-    $('hint').textContent = ''; run();
-  } catch (error) { $('hint').textContent = ''; hidePlayer(); throw error; } finally { $('hint').classList.remove('boot'); }
+    for (;;) {
+      try { if (Engine.broken) Engine.restart(); await Engine.start(); Player.borrowed = false; await configure(); info = await loadGame(game, { state: moment?.data, ports: portKinds() }); break; }
+      catch (error) { if (!moment || !Engine.broken) throw error; console.error('moment', error); await setAside(game, resume); moment = null; trouble = 'damaged'; } // the moment itself brings the engine down: go without it
+    }
+    if (info.trouble) { trouble = info.trouble; await setAside(game, resume); }
+    if (game.id != Demo.id) { game.played = Date.now(); await Store.put('games', game.id, game).catch(() => {}); } else Demo.played = Date.now();
+    $('hint').textContent = ''; run(); if (trouble) toast(`The moment you left at ${trouble == 'version' ? 'comes from another version of Prong' : "can't be opened any more"}, so the game starts from its title screen.`);
+  } catch (error) { $('hint').textContent = ''; hidePlayer(); throw error; } finally { $('hint').classList.remove('boot'); Player.busy = false; }
 }
+// A moment that doesn't open here is kept under another name: a later version may still read it.
+async function setAside(game, slot) { const moment = await momentOf(game, slot); if (moment) await Store.put('states', game.id + ':old', moment).then(() => Store.remove('states', game.id + ':' + slot)).catch(error => console.error('set aside', error)); }
 const portKinds = () => [0, 1, 2, 3].map(i => i < Math.max(1, Pads.ports.length) ? 1 : 0);
 Pads.changed = () => { showPads(); arrange(); if (Player.running && !Net.room) Engine.call('ports', { value: portKinds() }).catch(oops); };
-async function configure() { await Engine.call('video', { value: { filter: settings.filter, trim: settings.trim } }); arrange(); }
-function run() { Player.running = true; Engine.send('visible', { value: true }); Engine.call('start'); wakeLock(true); }
-async function pause() { if (!Player.running) return; Player.running = false; touch.release(); await Engine.call('stop'); wakeLock(false); }
+async function configure() { if (Engine.post) await Engine.call('video', { value: { filter: settings.filter, trim: settings.trim } }); arrange(); }
+function run() { if (Engine.broken) return stopped(); Player.running = true; Engine.send('visible', { value: true }); Engine.call('start').catch(() => {}); wakeLock(true); }
+async function pause() { if (!Player.running) return; Player.running = false; touch.release(); wakeLock(false); await Engine.call('stop').catch(() => {}); }
 let lockHeld; async function wakeLock(on) { try { if (on) lockHeld ??= await navigator.wakeLock?.request('screen'); else { await lockHeld?.release(); lockHeld = null; } } catch { lockHeld = null; } }
 const jpeg = shot => { if (!shot) return null; const c = document.createElement('canvas'); c.width = shot.width; c.height = shot.height; c.getContext('2d').putImageData(new ImageData(shot.data, shot.width, shot.height), 0, 0); return c.toDataURL('image/jpeg', 0.82); };
+// What the game itself saved and the exact moment are stored apart, so that one failing doesn't cost the other.
+// Returns what went wrong with each. An engine that has failed has nothing worth keeping, and what was there stays.
 async function keep(slot = 'auto') {
-  const game = Player.game; if (!game || Net.playing || Player.borrowed) return; await storeSaves(await Engine.call('saves')); const s = await Engine.call('saveState'), shot = jpeg(s.shot); await Store.put('states', game.id + ':' + slot, { data: s.data, shot, time: Date.now() });
-  const lit = s.shot && s.shot.data.reduce((sum, v, i) => i % 4 == 3 ? sum : sum + v, 0) / (s.shot.data.length * 0.75) > 14; // a black screen makes a poor label
-  if (shot && lit && game.id != Demo.id) { game.label = shot; await Store.put('games', game.id, game); }
+  const game = Player.game, wrong = {}; if (!game || Net.playing || Player.borrowed) return wrong; if (Engine.broken) return { state: new Error('The game had stopped.') };
+  try { await storeSaves(await Engine.call('saves')); } catch (error) { console.error('saves', error); wrong.saves = error; }
+  try {
+    const s = await Engine.call('saveState'), shot = jpeg(s.shot), moment = { data: s.data, shot, time: Date.now() }; if (slot == 'auto') { const aside = !Player.kept; Player.kept = true; await Store.moment(game.id, moment, aside).catch(error => { if (aside) Player.kept = false; throw error; }); } else await Store.put('states', game.id + ':' + slot, moment);
+    const lit = s.shot && s.shot.data.reduce((sum, v, i) => i % 4 == 3 ? sum : sum + v, 0) / (s.shot.data.length * 0.75) > 14; // a black screen makes a poor label
+    if (shot && lit && game.id != Demo.id) { game.label = shot; await Store.put('games', game.id, game).catch(() => {}); }
+  } catch (error) { console.error('state', error); wrong.state = error; }
+  return wrong;
 }
-async function storeSaves(saves) { if (Player.game && !Player.borrowed && Object.keys(saves).length) await Store.put('saves', Player.game.id, saves); }
-async function leave() { await pause(); if (Net.room) Net.leave(); await keep().catch(error => { console.error(error); toast("This moment couldn't be kept, so the game will start from its title screen. The game's own saves are safe."); }); Player.game = null; hidePlayer(); }
+async function storeSaves(saves) {
+  const game = Player.game; if (!game || Player.borrowed || !Object.keys(saves).length) return;
+  try { await Store.put('saves', game.id, saves); Unstored.delete(game.id); } catch (error) { error.first = !Unstored.has(game.id); Unstored.set(game.id, saves); throw error; }
+}
+const device = isPhone ? 'phone' : 'device', because = error => isFull(error) ? `, because this ${device}'s storage is full` : '';
+async function leave() {
+  const game = Player.game, slow = setTimeout(() => { $('hint').textContent = 'Keeping this moment'; }, 800); let wrong = {}; const told = Engine.broken; Player.busy = true; Player.resume = false;
+  try { await pause(); if (Net.room) Net.leave(); wrong = await keep(); if (Engine.broken) Engine.restart(); } finally { clearTimeout(slow); $('hint').textContent = ''; Player.busy = false; }
+  Player.game = null; hidePlayer(); if (game && Unstored.has(game.id)) return unstored(game, wrong.saves);
+  if (wrong.state && !told) { const auto = await momentOf(game); toast(`This moment couldn't be kept${because(wrong.state)}. ${auto ? `Continue goes back to the one from ${ago(auto.time)}.` : 'The game will start from its title screen.'}`); }
+}
+function unstored(game, error) { // the only copy is the one in memory
+  sheet('Not stored', `<p class="lead">This ${device} didn't store what ${esc(game.name)} has saved${because(error)}. It is gone once Prong closes, unless you keep it in a file${isFull(error) ? ', or free some space and try again' : ''}.</p><div class="list"><button class="accent" data-do="file">Save the game's data to a file</button><button data-do="again">Try to store it again</button></div>`, body => act(body, {
+    file: () => exportSaves(game, Unstored.get(game.id)), async again() { await Store.put('saves', game.id, Unstored.get(game.id)).catch(error => { throw new Error(`That didn't work either${because(error)}.`); }); Unstored.delete(game.id); closeSheet(); toast('Stored.'); } }));
+}
+// The game can't go on: the core failed, the engine hangs, or the graphics stay away. Nothing broken is kept, so what
+// was there before is still good.
+async function stopped(m = Player.trouble || {}) {
+  const game = Player.game, code = Net.room && !Net.room.host && Net.room.code; Player.trouble = m; Player.resume = false; if (Net.room) Net.leave(); if (!game) return;
+  const wrong = m.whole && !Engine.broken ? await keep() : null; Engine.broken = true; $('hint').textContent = 'The game stopped.'; const auto = await momentOf(game); if (Player.game != game) return;
+  sheet('The game stopped', `<p class="lead">${m.whole ? `This ${device}'s graphics stopped working and didn't come back.` : "Prong ran into a problem and can't go on from here."} ${wrong && !wrong.state && !Player.borrowed ? 'This moment is kept.' : ''}</p><div class="list">${code ? '<button class="accent" data-do="join">Join the room again</button>' : ''}${auto ? `<button ${code ? '' : 'class="accent"'} data-do="again">Continue from ${ago(auto.time)}</button>` : ''}<button ${code || auto ? '' : 'class="accent"'} data-do="fresh">Start from the title screen</button><button data-do="leave">Back to the library</button></div><details><summary>Details</summary><pre>${esc(m.message || '')}</pre></details>`, body => act(body, {
+    join: () => { closeSheet(); return leave().then(() => joinRoom(code)); }, again: () => { closeSheet(); return play(game, { resume: 'auto' }); }, fresh: () => { closeSheet(); return play(game); }, leave: () => { closeSheet(); return leave(); } }));
+}
 function showPlayer() { Sound.open(); $('library').hidden = true; $('player').hidden = false; showPads(); arrange(); const orient = screen.orientation; if (isPhone && !isApple && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().then(() => orient?.unlock?.()).catch(() => {}); }
-function hidePlayer() { Sound.close(); $('player').hidden = true; $('library').hidden = false; wakeLock(false); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); showLibrary(); }
+let newer = false; const tellNewer = () => { if (newer && $('player').hidden) { newer = false; toast('A new version of Prong is ready. It starts the next time you open it.'); } };
+function hidePlayer() { setTimeout(tellNewer, 4500); Sound.close(); $('player').hidden = true; $('library').hidden = false; wakeLock(false); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); showLibrary(); }
 function showPads() { const pad = Pads.ports.length > 0; $('player').classList.toggle('pad', settings.touch == 'never' || settings.touch == 'auto' && (pad || !isPhone && !settings.seen.touch)); }
 
 const insets = () => { const p = document.createElement('i'); p.style.cssText = 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)'; document.body.append(p); const c = getComputedStyle(p), n = v => parseFloat(v) || 0, r = { top: n(c.paddingTop), right: n(c.paddingRight), bottom: n(c.paddingBottom), left: n(c.paddingLeft) }; p.remove(); return r; };
@@ -154,14 +220,17 @@ function arrange() {
 touch.onchange = arrange; new ResizeObserver(() => arrange()).observe($('player')); addEventListener('orientationchange', () => { arrange(); setTimeout(arrange, 350); });
 addEventListener('resize', arrange);
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden) { if (Player.running && !Net.playing) { await pause(); Player.resume = true; keep().catch(() => {}); } }
-  else if (Player.resume && !$('sheet').open) { Player.resume = false; Sound.unlock(); run(); }
+  if (document.hidden) { if (Player.running && !Net.playing) { await pause(); Player.resume = true; await keep(); } }
+  else if (Player.resume && !$('sheet').open) { Player.resume = false; Sound.unlock(); run(); if (Unstored.has(Player.game?.id)) warnUnstored(); }
 });
 function poll() { requestAnimationFrame(poll); if (!$('player').hidden || learning) Pads.poll(); learning?.(); }
 let learning = null; addEventListener('gamepadconnected', e => { toast(`${e.gamepad.id.replace(/\(.*/, '').trim() || 'Controller'} connected. Press a button to use it.`); });
 addEventListener('keydown', e => { if (!$('player').hidden && !$('sheet').open) { if (e.code == 'Escape') return void menu(); if (Pads.key(e, true)) { e.preventDefault(); Pads.poll(); } } }); addEventListener('keyup', e => { if (Pads.key(e, false)) Pads.poll(); });
+const warnUnstored = () => toast(`This ${device} didn't store what the game has saved. Prong tries again when you leave the game.`);
 Engine.on = {
-  saves: m => storeSaves(m.saves).catch(oops), rumble: m => Pads.rumble(m.bits), stat: m => { Player.stat = m; Sound.watch(m.sent); Net.stat?.(m); }, error: m => { oops(new Error(m.message)); $('hint').textContent = 'The game stopped. ' + m.message; Player.running = false; },
+  saves: m => storeSaves(m.saves).catch(error => { console.error('saves', error); if (error.first) warnUnstored(); }), rumble: m => Pads.rumble(m.bits), stat: m => { Player.stat = m; Sound.watch(m.sent); Net.stat?.(m); }, 
+  error: m => { console.error(m.message); Player.running = false; touch.release(); wakeLock(false); Player.trouble = m; if (!Player.busy) stopped(m); },
+  graphics: m => { const h = $('hint'), text = 'Bringing the picture back'; if (m.state == 'lost') { if (!h.textContent) h.textContent = text; } else if (h.textContent == text) h.textContent = ''; },
   net: m => Net.out(m), desync: m => Net.desync(m), waiting: m => Net.waiting(m),
 };
 
@@ -169,7 +238,7 @@ Engine.on = {
 $('openMenu').onclick = () => menu().catch(oops);
 $('fast').onclick = () => { if (Net.playing) return toast('Fast forward is off while you play together.'); Player.speed = Player.speed == 1 ? 3 : 1; $('fast').setAttribute('aria-pressed', Player.speed > 1); Engine.call('speed', { value: Player.speed }); };
 async function menu() {
-  const online = Net.playing; if (!online) await pause(); const back = () => { if (!online && Player.game && !Player.running) run(); };
+  if (Engine.broken && Player.game) return stopped(); const online = Net.playing; if (!online) pause(); const back = () => { if (!online && Player.game && !Player.running) run(); };
   sheet(Player.game?.name || 'Menu', `<div class="list pair"><button class="accent" data-do="resume">Back to the game</button>${online ? '' : '<button data-do="states">Save states</button><button data-do="together">Play together online</button><button data-do="reset">Restart the game</button>'}<button data-do="controls">Controls</button><button data-do="settings">Settings</button><button data-do="leave">${online ? 'Leave the room' : 'Back to the library'}</button></div>`, body => act(body, {
     resume: closeSheet, states: () => statesSheet(back), together: () => togetherSheet(Player.game), async reset() { await Engine.call('reset'); closeSheet(); }, controls: () => controlsSheet(back), settings: () => settingsSheet(back), leave: () => { sheet.closed = null; closeSheet(); return leave(); },
   }), back);
@@ -177,7 +246,7 @@ async function menu() {
 async function statesSheet(back) {
   const game = Player.game, states = await Promise.all([1, 2, 3].map(k => Store.get('states', game.id + ':' + k)));
   const body = sheet('Save states', `<p>A save state keeps the exact moment. The game's own saves are kept as well, by themselves.</p><div class="states">${states.map((s, i) => `<figure>${s?.shot ? `<img class="empty" style="object-fit:cover" src="${s.shot}" alt="">` : '<span class="empty">Empty</span>'}<figcaption>${s ? ago(s.time) : 'Slot ' + (i + 1)}</figcaption><div class="two"><button data-do="save" data-k="${i + 1}">Save</button><button data-do="load" data-k="${i + 1}" ${s ? '' : 'disabled'}>Load</button></div></figure>`).join('')}</div>`, null, back);
-  act(body, { async save(b) { await keep(b.dataset.k); toast('Saved.'); statesSheet(back); }, async load(b) { await Engine.call('loadState', { data: states[b.dataset.k - 1].data }); closeSheet(); } });
+  act(body, { async save(b) { const wrong = await keep(b.dataset.k); if (wrong.state) throw new Error(`This moment couldn't be stored${because(wrong.state)}.`); toast(wrong.saves ? "The moment is stored, but the game's own saves are not." : 'Saved.'); statesSheet(back); }, async load(b) { await Engine.call('loadState', { data: states[b.dataset.k - 1].data }); closeSheet(); } });
 }
 
 // ---- controls ----

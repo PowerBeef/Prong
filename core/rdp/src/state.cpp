@@ -178,6 +178,18 @@ API bool web_restore(u32 frame) {
   return true;
 }
 
+//The graphics device is gone, and with it all that only the GPU had: pictures nobody has read yet, texture memory,
+//the undo log. The console goes on from the CPU's copy of memory, and the new device gets every page again.
+//Call it while there is no device: what is still waiting to be drawn is flushed into the void.
+API void web_gpu_lost() {
+  if(!vulkan.implementation) return;
+  auto& renderer = vulkan.implementation->processor.renderer;
+  renderer.flush_queues(); ::RDP::recorder.drop(); forgetEarlyCopies(true);
+  std::memset(Page::pageOwner, Page::OwnedByCPU, rdram.ram.size >> Bits);
+  renderer.tmem_instance_stale = true;
+  if(logging) web_rollback(true);  //no earlier frame can be returned to any more
+}
+
 //For tests: the memory that makes up the chips.
 API u8* web_blob(u32 n) { return n < blobs.size() ? blobs[n].data : nullptr; }
 API u32 web_blob_size(u32 n) { return n < blobs.size() ? blobs[n].size : 0; }
@@ -224,7 +236,7 @@ API u32 web_state_save() {
 }
 API u8* web_state_data(u32 size) { if(size) stateBuffer.resize(size); return stateBuffer.data(); }
 
-//Loads what web_state_data() holds. Returns 0 on success.
+//Loads what web_state_data() holds. Returns 0 on success, 2 for a state from another build or memory size, 3 for a damaged one.
 API u32 web_state_load() {
   u32 header[8]; if(stateBuffer.size() < sizeof header) return 1;
   u8* p = stateBuffer.data(); std::memcpy(header, p, sizeof header); p += sizeof header;
@@ -242,7 +254,7 @@ API u32 web_state_load() {
   bool fits = root->serialize().size() == header[2];
   if(fits) { serializer s{p, header[2]}; fits = root->unserialize(s); } p += header[2];
   for(u32 id : range(4)) connect(id, now[id]);
-  if(!fits) return 4;
+  if(!fits) return 2;  //nothing has been changed yet
   vulkan.reset();
   RendererState extra; std::memcpy(&extra, p, sizeof extra); p += sizeof extra;
   for(u32 n = 0; n < header[4]; n++, p++) for(u32 k : range(4)) webHidden[n * 4 + k] = *p >> k * 2 & 3;
