@@ -4,6 +4,8 @@
 
 ![The library, and the player upright and on its side](docs/screens.png)
 
+[![Tests](https://github.com/PowerBeef/Prong/actions/workflows/tests.yml/badge.svg)](https://github.com/PowerBeef/Prong/actions/workflows/tests.yml)
+
 Prong runs the [ares](https://ares-emu.net) N64 core as WebAssembly and draws with WebGPU. Everything is in [`dist/prong.html`](dist/prong.html): no install, no server, no account.
 
 ## What it does
@@ -41,7 +43,9 @@ npm run build        # writes dist/prong.html, and docs/ for GitHub Pages
 npm start            # serves it on http://localhost:8080
 ```
 
-The compiled core is in the repository, so that is enough for work on the app. To build the core too, get [Emscripten](https://emscripten.org) 7, then:
+Every build gets a name made from its contents, kept in `app/build.json`; commit it together with `dist/` and `docs/`. The page shows it under Settings, with a report of how Prong runs on that device.
+
+The compiled core is in the repository, so that is enough for work on the app. `npm run format` lays out the sources, `npm run lint` checks them. To build the core too, get [Emscripten](https://emscripten.org) 7, then:
 
 ```sh
 EMSDK=/path/to/emsdk npm run core
@@ -66,18 +70,33 @@ The first run fetches ares at the commit in `core/ares.commit` and applies `core
 
 ```sh
 npx playwright install chromium
-npm test             # or: npm test -- plan touch
+npm test                    # everything, about 20 minutes on a slow computer
+npm test -- core            # what needs no browser
+npm test -- sheets lag      # only these
 ```
 
-`test/failures.cjs` breaks things on purpose: the graphics device, the engine, kept moments, storage. `test/site.cjs` checks the website version, with its offline copy, at its real address; it needs `openssl`. Set `CHROME` to use another browser. On a computer without a GPU, `VK_DRIVER_FILES` can point to a software Vulkan driver.
+GitHub runs all of them with every push. Every night it also builds the core from source and compares it with `core/out`, byte for byte.
 
-`test/core` checks the core without a browser, for example `node --experimental-wasm-jspi test/core/state.cjs demo/bumper.z64`. `test/core/lost.cjs` takes the graphics device away again and again while a game runs.
+| Test | What it looks after |
+|---|---|
+| `lint`, `packed` | Unused and undefined names. `dist/` and `docs/` belong to their sources |
+| `core/check` | The one-minute check: the console's memory at six points, and the work a field takes. It fails when a count grows by more than 5 % |
+| `core/programs` | 170 processor programs by PeterLemon, by the PASS and FAIL on their screens. `programs.json` lists what doesn't pass yet |
+| `core/state`, `rollback`, `ports`, `lost` | Kept moments, going back in time, controllers, a graphics device that goes away |
+| `failures` | Broken graphics, engines, moments and storage. Nothing good may be lost |
+| `builds` | Names of builds, the report, rooms with two versions |
+| `lag`, `life`, `relay` | Online play, also over a bad connection |
+| `site` | The website, with its offline copy, at its real address. Needs `openssl` |
+
+After a change that is meant to change them, `core/check` and `core/programs` write new values with `--write`. Set `CHROME` to use another browser. On a computer without a GPU, `VK_DRIVER_FILES` can point to a software Vulkan driver.
+
+The core tests need Node 24 with `--experimental-wasm-jspi` for the way that phones with a recent browser take; `npm test` sees to that.
 
 ## How accurate it is
 
 - The renderer gives the same bits as paraLLEl-RDP in all 127 RDP test programs, and in the six games compared from power-on.
 - Going back and running again, as online play does, gives the same result in those games, down to the byte.
-- Two CPU timing tests fail: some instruction loops run about 9 % too fast. In the wider CPU and RSP picture tests, 68 of 114 and 36 of 56 match exactly. The differences looked at so far were in how the picture is scaled, but not all have been looked at.
+- Of 170 programs that test the processor and the RSP, 144 give the right result. Of the others, 14 stay black, because Prong's start-up doesn't set two registers, six use reserved RSP instructions that no known game does, and the rest are timing tests or read values that the start-up leaves. Some instruction loops run about 9 % too fast.
 
 ## Licence and credits
 

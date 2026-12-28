@@ -183,13 +183,13 @@ async function showLibrary() {
   const list = [...games];
   if (!list.some(g => g.id == Demo.id)) list.push(Demo);
   const first = list[0],
-    resume = first && (await momentOf(first));
+    resume = first && (await momentOf(first).then(m => m && opens(m)));
   const lastTime = first.id == Demo.id ? 'A small game to try the controls with, for one to four players' : 'Ready to play';
   glowOf(first);
   $('slot').innerHTML = `${cartridge(first, true)}<div class="mouth">
       <strong>${esc(first.name)}</strong><small>${first.played ? 'Last played ' + ago(first.played) : lastTime}</small>
       <div class="row"><button class="accent" id="play">${resume ? 'Continue' : 'Play'}</button><button id="more">More</button></div></div>`;
-  $('slot').querySelector('.cart').onclick = $('play').onclick = () => play(first, { resume: resume && 'auto' }).catch(oops);
+  $('slot').querySelector('.cart').onclick = $('play').onclick = () => play(first, { resume: 'auto' }).catch(oops);
   $('more').onclick = () => gameSheet(first);
   $('shelf').innerHTML = list
     .slice(1)
@@ -202,17 +202,16 @@ async function showLibrary() {
 }
 function gameSheet(game) {
   Promise.all([momentOf(game), momentOf(game, 'earlier')])
-    .then(([auto, earlier]) => {
-      const own = game.id != Demo.id;
+    .then(all => {
+      const [auto, earlier] = all.map(m => (m && opens(m) ? m : null)),
+        foreign = all.find(m => m && !opens(m)),
+        own = game.id != Demo.id;
       sheet(
         game.name,
-        `<div class="list"><button class="accent"
-          data-do="play">${auto ? `Continue from ${ago(auto.time)}` : 'Play'}</button>${
-            earlier
-              ? `<button data-do="earlier">An earlier moment,
-          from ${ago(earlier.time)}</button>`
-              : ''
-          }${auto ? '<button data-do="fresh">Start from the title screen</button>' : ''}
+        `${foreign ? `<p class="lead">The moment from ${ago(foreign.time)} was kept by another version of Prong and doesn't open in this one.</p>` : ''}
+          <div class="list"><button class="accent" data-do="play">${auto ? `Continue from ${ago(auto.time)}` : 'Play'}</button>
+          ${earlier ? `<button data-do="earlier">An earlier moment, from ${ago(earlier.time)}</button>` : ''}
+          ${auto ? '<button data-do="fresh">Start from the title screen</button>' : ''}
           <button data-do="together">Play together online</button></div>
       ${
         own
@@ -225,7 +224,7 @@ function gameSheet(game) {
           act(body, {
             play: () => {
               closeSheet();
-              return play(game, { resume: auto && 'auto' });
+              return play(game, { resume: 'auto' });
             },
             earlier: () => {
               closeSheet();
@@ -477,7 +476,7 @@ self.onmessage = e => hear(e.data);`,
           worker ? [view, ...(audio ? [audio] : [])] : []
         );
       };
-      const canWork = 'transferControlToOffscreen' in canvas && !parts.page && (await this.probe());
+      const canWork = 'transferControlToOffscreen' in canvas && !parts.page && (await this.probe(parts.probe));
       result = await boot(canWork);
       this.info = { ...result, worker: canWork };
       return this;
@@ -518,8 +517,8 @@ self.onmessage = e => hear(e.data);`,
     // it reports every second while a game runs
     else if (this.quiet == 10 && Player.running && !document.hidden) this.call('ping').catch(() => {});
   },
-  // Asks a small worker whether workers can draw here.
-  probe() {
+  // Asks a small worker whether workers can draw here. Phones answer at once.
+  probe(limit = 3000) {
     const look = async () => {
       try {
         const adapter = await navigator.gpu.requestAdapter();
@@ -536,7 +535,7 @@ self.onmessage = e => hear(e.data);`,
           done(e.data);
         };
         w.onerror = () => done(false);
-        setTimeout(() => done(false), 3000);
+        setTimeout(() => done(false), limit);
       } catch {
         done(false);
       }
@@ -605,7 +604,12 @@ async function play(game, { resume } = {}) {
   $('hint').textContent = Engine.ready && !Engine.broken ? 'Starting' : 'Preparing the graphics. The first start takes a little longer.';
   let moment = resume ? await momentOf(game, resume) : null,
     info,
-    trouble = resume && !moment ? 'damaged' : null;
+    trouble = null;
+  if (moment && !opens(moment)) {
+    trouble = 'version';
+    await setAside(game, resume);
+    moment = null;
+  }
   try {
     for (;;) {
       try {
@@ -715,7 +719,7 @@ async function keep(slot = 'auto') {
   try {
     const s = await Engine.call('saveState'),
       shot = jpeg(s.shot),
-      moment = { data: s.data, shot, time: Date.now() };
+      moment = { data: s.data, shot, time: Date.now(), build: Build.page, states: Build.states };
     if (slot == 'auto') {
       const aside = !Player.kept;
       Player.kept = true;
@@ -1089,8 +1093,9 @@ async function statesSheet(back) {
       alt="">`
               : '<span class="empty">Empty</span>'
           }
-      <figcaption>${s ? ago(s.time) : 'Slot ' + (i + 1)}</figcaption><div class="two"><button data-do="save" data-k="${i + 1}">Save</button>
-      <button data-do="load" data-k="${i + 1}" ${s ? '' : 'disabled'}>Load</button></div></figure>`
+      <figcaption>${s ? ago(s.time) : 'Slot ' + (i + 1)}${s && !opens(s) ? ', from another version' : ''}</figcaption>
+      <div class="two"><button data-do="save" data-k="${i + 1}">Save</button>
+      <button data-do="load" data-k="${i + 1}" ${s && opens(s) ? '' : 'disabled'}>Load</button></div></figure>`
         )
         .join('')}</div>`,
     null,
@@ -1307,11 +1312,13 @@ function settingsSheet(back) {
     password with spaces between them.</p>
     <input class="field" id="sRelay" placeholder="turn:example.org:3478 name password" autocapitalize="off" autocomplete="off" spellcheck="false"></details>
     <h3>More</h3><div class="list"><button data-do="controls">Controls</button>
-    <button data-do="backup">Save a backup, without the cartridge files</button><button data-do="restore">Load a backup</button></div>
+    <button data-do="backup">Save a backup, without the cartridge files</button><button data-do="restore">Load a backup</button>
+    <button data-do="report">How Prong runs here</button></div>
     ${s && Player.game ? `<p>${s.fps.toFixed(1)} pictures a second, ${s.ms.toFixed(1)} ms of work each. Display ${s.hz.toFixed(0)} Hz.</p>` : ''}
     <details><summary>About and licences</summary>
-    <p>Prong runs a WebAssembly build of the ares Nintendo 64 core, with paraLLEl-RDP's renderer translated to WebGPU. It contains no games and
-    no console firmware. It is not connected with Nintendo.</p>
+    <p>Prong ${Build.version}, built on ${builtOn(Build.time)}. Build ${Build.page}, engine ${Build.engine}.</p>
+    <p>It runs a WebAssembly build of the ares Nintendo 64 core, with paraLLEl-RDP's renderer translated to WebGPU. It contains no
+    games and no console firmware. It is not connected with Nintendo.</p>
     <pre>${esc(document.getElementById('licences').textContent.trim())}</pre></details>`,
     body => {
       bindSetting('sFilter', 'filter', configure);
@@ -1332,6 +1339,7 @@ function settingsSheet(back) {
         controls: () => controlsSheet(back),
         backup,
         restore: () => pick(restore),
+        report: () => reportSheet(back),
       });
     },
     back

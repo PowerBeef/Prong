@@ -209,7 +209,7 @@ API u32 web_checksum(bool everything) {
 }
 
 static std::vector<u8> stateBuffer;
-static constexpr u32 StateMagic = 0x4e363453;  //"N64S"
+static constexpr u32 StateMagic = 0x4e363453, StateVersion = 2;  //"N64S"
 struct RendererState {
   ::RDP::Renderer::Framebuffer fb; ::RDP::Renderer::Constants constants; ::RDP::TileInfo tiles[8]; u32 base;
   ::RDP::ScissorState scissor[2]; ::RDP::StaticRasterizationState raster[2]; ::RDP::DepthBlendState blend[2];
@@ -225,7 +225,7 @@ API u32 web_state_save() {
   extra.blend[0] = r.stream.depth_blend_state; extra.blend[1] = g.processor.depth_blend; extra.texture = g.processor.texture_image; extra.queueSize = g.queueSize;
   for(u32 n : range(14)) extra.viRegisters[n] = g.vi.register_value(n);
   u32 hiddenSize = rdram.ram.size / 8;
-  u32 header[8] = {StateMagic, 2, (u32)s.size(), (u32)sizeof(extra), hiddenSize, 4096, extra.queueSize * 8, 0x80000000u};
+  u32 header[8] = {StateMagic, StateVersion, (u32)s.size(), (u32)sizeof(extra), hiddenSize, 4096, extra.queueSize * 8, 0x80000000u};
   for(u32 id : range(4)) header[7] |= web_port_kind(id) << id * 4;
   stateBuffer.resize(sizeof(header) + s.size() + sizeof(extra) + hiddenSize + 4096 + extra.queueSize * 8);
   u8* p = stateBuffer.data(); auto put = [&](const void* d, u32 n) { std::memcpy(p, d, n); p += n; };
@@ -234,13 +234,22 @@ API u32 web_state_save() {
   gpu_tmem(p, 0); p += 4096; put(g.buffer, extra.queueSize * 8);
   return stateBuffer.size();
 }
+//A number that changes when states of this core stop being readable by the one before: made from the size of every
+//part, with the same cartridge each time (describe.cjs).
+API u32 web_state_layout() {
+  if(!root) return 0;
+  u32 h = 2166136261u; auto mix = [&](u32 v) { h = (h ^ v) * 16777619u; };
+  auto part = [&](auto&... parts) { ([&] { serializer s; s(parts); mix(s.size()); }(), ...); };
+  part(random, queue, cartridge, controllerPort1, rdram, mi, vi, ai, pi, pif, cic, ri, si, cpu, rdp, rsp, dd, aleck64);
+  mix(sizeof(RendererState)); mix(StateVersion); return h;
+}
 API u8* web_state_data(u32 size) { if(size) stateBuffer.resize(size); return stateBuffer.data(); }
 
 //Loads what web_state_data() holds. Returns 0 on success, 2 for a state from another build or memory size, 3 for a damaged one.
 API u32 web_state_load() {
   u32 header[8]; if(stateBuffer.size() < sizeof header) return 1;
   u8* p = stateBuffer.data(); std::memcpy(header, p, sizeof header); p += sizeof header;
-  if(header[0] != StateMagic || header[1] != 2 || header[3] != sizeof(RendererState) || header[4] != rdram.ram.size / 8) return 2;
+  if(header[0] != StateMagic || header[1] != StateVersion || header[3] != sizeof(RendererState) || header[4] != rdram.ram.size / 8) return 2;
   if(stateBuffer.size() != sizeof(header) + header[2] + header[3] + header[4] + header[5] + header[6]) return 3;
   rdp_flush();
   //ares writes down only the controllers that are connected. So connect what was connected then, load, and

@@ -235,7 +235,7 @@ class Room {
     this.hostId = host ? this.id : null;
   }
   me() {
-    return { name: settings.name || (this.host ? 'Host' : 'Guest'), ...this.info };
+    return { name: settings.name || (this.host ? 'Host' : 'Guest'), build: Build, ...this.info };
   }
   live() {
     return [...this.peers.values()].filter(p => p.open);

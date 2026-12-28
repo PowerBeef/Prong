@@ -22,3 +22,4 @@ for f in $SRC; do o=$OUT/obj/$(echo $f | tr / _).o; objs="$objs $o"
 for f in $SRC; do o=$OUT/obj/$(echo $f | tr / _).o; [ -f $o ] || exit 1; objs2="$objs2 $o"; done
 $NOLINK em++ $OPT -msimd128 $objs2 -o $OUT/core.js --js-library web/library.js -sMODULARIZE=1 -sEXPORT_NAME=N64Core -sALLOW_TABLE_GROWTH=1 -sINITIAL_MEMORY=234881024 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=1GB -sSTACK_SIZE=1048576 -sFILESYSTEM=0 -sENVIRONMENT=web,worker,node -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32,HEAPF32,HEAP32,UTF8ToString,wasmTable -sERROR_ON_UNDEFINED_SYMBOLS=1 $LINK 2>&1 | grep -v "warning" | head -30
 ls -la $OUT/core.js $OUT/core.wasm | awk '{print $5,$9}'
+[ -f $OUT/core.wasm ] && node web/describe.cjs $OUT

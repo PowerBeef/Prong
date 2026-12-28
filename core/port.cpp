@@ -166,7 +166,19 @@ API void web_recompiler(bool on) { option("Recompiler", on ? "true" : "false"); 
 namespace ares::Nintendo64 { extern s64 webClock; }
 API void web_clock(double seconds) { webClock = seconds; }  // local time, set by the page
 API void web_run() { root->run(); }
-extern u32 webjit_modules, webjit_bytes;
-API u32 web_stat(u32 n) { return n == 0 ? webjit_modules : n == 1 ? webjit_bytes : 0; }
+extern u32 webjit_modules, webjit_bytes, webjit_merges; extern uint32_t webjit_live(int); u32 webCount[3];
+// What the core has done since it was started, for the page's report and for the tests. All of it wraps around.
+API u32 web_stat(u32 n) {
+  switch(n) {
+  case 0: return webjit_modules;                    // blocks translated
+  case 1: return webjit_bytes;                      // bytes of WebAssembly made from them
+  case 2: return webjit_merges;
+  case 3: return webjit_live(0) + webjit_live(1);   // blocks in use now
+  case 4: return webCount[0];                       // times the CPU handed back control
+  case 5: return webCount[1];                       // changes of the RSP's program memory
+  case 6: return webCount[2];                       // RSP blocks looked up the slow way
+  }
+  return 0;
+}
 API u32 web_vi(u32 n) { Thread t; t.clock = 0; return vi.readWord(0x04400000 + n * 4, t); }
 API void web_debug() { for(auto& d : pi.devices) printf("device %p prio %d vt %x size %d\n", d.device, d.priority, *(u32*)d.device, (int)pi.devices.size()); printf("rom %p %u\n", cartridge.rom.data, cartridge.rom.size); }

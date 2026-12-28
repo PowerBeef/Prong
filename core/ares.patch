@@ -133,7 +133,7 @@ index 5a4f9e8..8a96cdd 100644
    VFS::Pak pak;
    b1 pakDetectLatched;
 diff --git a/ares/n64/cpu/cpu.cpp b/ares/n64/cpu/cpu.cpp
-index 41964d4..4e5b5cd 100644
+index 41964d4..57451b4 100644
 --- a/ares/n64/cpu/cpu.cpp
 +++ b/ares/n64/cpu/cpu.cpp
 @@ -80,7 +80,16 @@ auto CPU::flushCount() -> void {
@@ -163,7 +163,17 @@ index 41964d4..4e5b5cd 100644
    if(auto interrupts = scc.cause.interruptPending & scc.status.interruptMask) {
      if(scc.status.interruptEnable && !scc.status.exceptionLevel && !scc.status.errorLevel) {
        debugger.interrupt(scc.cause.interruptPending);
-@@ -169,11 +178,22 @@ auto CPU::instruction() -> bool {
+@@ -162,6 +171,9 @@ auto CPU::instruction() -> bool {
+     auto block = recompiler.block(ipu.pc, access.paddr);
+     if(block) {
+       if(Thread::clock >= jitClockTarget) {
++        #if defined(__EMSCRIPTEN__)
++        webCount[0]++;
++        #endif
+         s64 timerDelta = (s64)scc.compare - (s64)effectiveCount();
+         if(timerDelta < 0) timerDelta = 0;
+         s64 queueDelta = queue.timeToNextEvent();
+@@ -169,11 +181,22 @@ auto CPU::instruction() -> bool {
          s64 capBudget = min<s64>(Accuracy::CPU::JitInterleaving, min(timerDelta, queueDelta));
          jitClockTarget = Thread::clock + capBudget;
        }
@@ -187,7 +197,7 @@ index 41964d4..4e5b5cd 100644
    auto data = fetch(access);
    if (!data) return true;
    pipeline.begin();
-@@ -203,6 +223,12 @@ auto CPU::raiseCoprocessor1Exception() -> void {
+@@ -203,6 +226,12 @@ auto CPU::raiseCoprocessor1Exception() -> void {
    exception.coprocessor1();
  }
  
@@ -200,7 +210,7 @@ index 41964d4..4e5b5cd 100644
  auto CPU::power(bool reset) -> void {
    Thread::reset();
  
-@@ -228,8 +254,8 @@ auto CPU::power(bool reset) -> void {
+@@ -228,8 +257,8 @@ auto CPU::power(bool reset) -> void {
    context.setMode();
  
    if constexpr(Accuracy::CPU::Recompiler) {
@@ -1104,7 +1114,7 @@ index 8158048..249dff6 100644
      sljit_set_label(sljit_emit_jump(compiler, SLJIT_JUMP), slow.resume);
    }
 diff --git a/ares/n64/n64.hpp b/ares/n64/n64.hpp
-index e493fa3..a41fa5d 100644
+index e493fa3..e789029 100644
 --- a/ares/n64/n64.hpp
 +++ b/ares/n64/n64.hpp
 @@ -1,4 +1,10 @@
@@ -1128,6 +1138,17 @@ index e493fa3..a41fa5d 100644
  #elif defined(ARCHITECTURE_ARM64) && !defined(COMPILER_MICROSOFT)
  #define SSE2NEON_SUPPRESS_WARNINGS
  #include <sse2neon.h>
+@@ -40,6 +49,10 @@ using v128 = __m128i;
+ #include <gb/gb.hpp>
+ #endif
+ 
++#if defined(__EMSCRIPTEN__)
++extern u32 webCount[3];  //CPU stops, RSP program changes, RSP blocks measured and hashed again
++#endif
++
+ namespace ares::Nintendo64 {
+   auto enumerate() -> std::vector<string>;
+   auto load(Node::System& node, string name) -> bool;
 diff --git a/ares/n64/pif/hle.cpp b/ares/n64/pif/hle.cpp
 index 0e87d80..64bde1d 100644
 --- a/ares/n64/pif/hle.cpp
@@ -1274,10 +1295,10 @@ index d49cbd6..381f89b 100644
      if constexpr(Accuracy::RSP::Recompiler) {
        if(dma.current.pbusRegion) {
 diff --git a/ares/n64/rsp/recompiler.cpp b/ares/n64/rsp/recompiler.cpp
-index 93fd1c3..da63a2b 100644
+index 93fd1c3..ac1875e 100644
 --- a/ares/n64/rsp/recompiler.cpp
 +++ b/ares/n64/rsp/recompiler.cpp
-@@ -281,7 +281,7 @@ auto RSP::Recompiler::ConstRegs::track(u32 instruction, u32 pc) -> void {
+@@ -281,17 +281,21 @@ auto RSP::Recompiler::ConstRegs::track(u32 instruction, u32 pc) -> void {
    }
  }
  
@@ -1286,7 +1307,12 @@ index 93fd1c3..da63a2b 100644
    auto contextIndex = [&](u12 address, u32 callInstructionPrologue) -> u32 {
      return callInstructionPrologue * 1024 + (address >> 2);
    };
-@@ -291,7 +291,8 @@ auto RSP::Recompiler::block(u12 address) -> Block* {
+ 
+   if(dirty) {
++    #if defined(__EMSCRIPTEN__)
++    webCount[1]++;
++    #endif
+     for(u32 callInstructionPrologue : range(2)) {
        u12 pc = 0;
        for(u32 n : range(1024)) {
          auto& block = context[callInstructionPrologue * 1024 + n];
@@ -1296,11 +1322,12 @@ index 93fd1c3..da63a2b 100644
            block = nullptr;
          }
          pc += 4;
-@@ -303,7 +304,14 @@ auto RSP::Recompiler::block(u12 address) -> Block* {
+@@ -303,8 +307,18 @@ auto RSP::Recompiler::block(u12 address) -> Block* {
    bool traceMode = self.debugger.tracer.instruction->enabled();
    bool callInstructionPrologue = traceMode;
    u32 index = contextIndex(address, callInstructionPrologue);
 -  if(auto block = context[index]) return block;
+-
 +  //The first instructions of a block may stall on what ran before it, so its timing depends on the state
 +  //it is entered in. Taking whichever variant came first would make timing depend on history.
 +  auto entry = self.pipeline.key();
@@ -1309,10 +1336,14 @@ index 93fd1c3..da63a2b 100644
 +    if(before) { before->next = block->next; block->next = context[index]; context[index] = block; }
 +    return block;
 +  }
- 
++
++  #if defined(__EMSCRIPTEN__)
++  webCount[2]++;
++  #endif
    auto size = measure(address);
    auto hashcode = hash(address, size);
-@@ -314,6 +322,7 @@ auto RSP::Recompiler::block(u12 address) -> Block* {
+   hashcode ^= self.pipeline.hash();
+@@ -314,6 +328,7 @@ auto RSP::Recompiler::block(u12 address) -> Block* {
    BlockHashPair pair;
    pair.hashcode = hashcode;
    if(auto result = blocks.find(pair)) {
@@ -1320,7 +1351,7 @@ index 93fd1c3..da63a2b 100644
      return context[index] = result->block;
    }
  
-@@ -323,6 +332,8 @@ auto RSP::Recompiler::block(u12 address) -> Block* {
+@@ -323,6 +338,8 @@ auto RSP::Recompiler::block(u12 address) -> Block* {
  
    pair.block = block;
    if(auto result = blocks.insert(pair)) {
@@ -1329,7 +1360,7 @@ index 93fd1c3..da63a2b 100644
      return context[index] = result->block;
    }
  
-@@ -339,7 +350,7 @@ auto RSP::Recompiler::block(u12 address) -> Block* {
+@@ -339,7 +356,7 @@ auto RSP::Recompiler::block(u12 address) -> Block* {
  #define ProfileReg(x) mem(sreg(0), offsetof(RSP, profile) + offsetof(Profile, x))
  #define RecompilerReg(x) mem(sreg(0), offsetof(RSP, recompiler) + offsetof(Recompiler, x))
  #define R0        IpuReg(r[0])
@@ -1338,7 +1369,7 @@ index 93fd1c3..da63a2b 100644
    #define RSP_JIT_SUPPORTS_MISALIGNED_MEMORY_ACCESSES 1
  #else
    #define RSP_JIT_SUPPORTS_MISALIGNED_MEMORY_ACCESSES 0
-@@ -356,6 +367,9 @@ auto RSP::Recompiler::emit(u12 address, bool callInstructionPrologue) -> Block*
+@@ -356,6 +373,9 @@ auto RSP::Recompiler::emit(u12 address, bool callInstructionPrologue) -> Block*
  
    auto block = (Block*)allocator.acquire(sizeof(Block));
    beginFunction(3, 4);

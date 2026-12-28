@@ -55,6 +55,20 @@ self.addEventListener('install', e => {
       .then(() => self.skipWaiting())
   );
 });
+// The page asks for the newest version, and says which one it is.
+self.addEventListener('message', e => {
+  if (!e.data?.refresh) return;
+  const answer = refreshed => e.source.postMessage({ refreshed });
+  e.waitUntil(
+    latest().then(
+      async page => {
+        await keep(page);
+        answer(new TextDecoder().decode(page).includes(`"page": "${e.data.refresh}"`) ? 'same' : 'newer');
+      },
+      () => answer('failed')
+    )
+  );
+});
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches

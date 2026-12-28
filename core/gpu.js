@@ -13,7 +13,8 @@ class N64GPU {
     this.shaders = shaders;
     this.options = options;
     this.lost = true;
-    this.stats = { passes: 0, submits: 0, readbacks: 0, readbackMs: 0, copies: 0 };
+    // running totals. waits: how often the console stood still for the GPU. again: fields run once more for want of JSPI
+    this.stats = { passes: 0, submits: 0, sent: 0, copies: 0, readbacks: 0, early: 0, waits: 0, readbackMs: 0, again: 0 };
     this.frameInfo = { visible: false, field: 0, height: 240, serial: 0 };
     // The core calls these in the middle of a field, where an exception would leave it half way through. So without a
     // device they do nothing, and a browser that throws because it has just taken the device away counts as having said so.
@@ -268,6 +269,7 @@ class N64GPU {
 
   submit(state, stateBytes, uniforms, uniformBytes) {
     const heap = this.heap();
+    this.stats.sent += stateBytes + uniformBytes;
     this.queue.writeBuffer(this.state, 0, heap, state, stateBytes);
     if (uniformBytes) this.queue.writeBuffer(this.uniforms, 0, heap, uniforms, uniformBytes);
     this.endCompute();
@@ -332,12 +334,13 @@ class N64GPU {
   }
 
   take(copy, first, bytes, rdram, hidden) {
-    if (this.place(copy, first, bytes, rdram, hidden)) this.stats.early = (this.stats.early || 0) + 1;
+    if (this.place(copy, first, bytes, rdram, hidden)) this.stats.early++;
   }
 
   async waitEarly(slot, first, bytes, rdram, hidden) {
     const t = performance.now(),
       copy = this.early[slot];
+    this.stats.waits++;
     if (!copy.here) await copy.arrives;
     this.take(copy, first, bytes, rdram, hidden);
     this.stats.readbackMs += performance.now() - t;
@@ -356,6 +359,7 @@ class N64GPU {
     this.place(copy, first, bytes, rdram, hidden);
     copy.buffer?.destroy();
     this.stats.readbacks++;
+    this.stats.waits++;
     this.stats.readbackMs += performance.now() - t;
   }
 
@@ -580,7 +584,11 @@ async function startCore(factory, options, gpu) {
           };
           const again = async mark => {
               for (let tries = 0; missed && tries < 24; tries++) {
+                const t = performance.now();
                 await missed.arrives;
+                gpu.stats.waits++;
+                gpu.stats.again++;
+                gpu.stats.readbackMs += performance.now() - t;
                 if (!x.web_restore(frame)) break;
                 x.web_audio_rewind(mark);
                 attempt();

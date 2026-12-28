@@ -1,0 +1,86 @@
+# Every push: the page belongs to its sources, the core and the page pass their tests on a software graphics card.
+# Every night: the core is built from source and has to come out as the one in the repository, byte for byte.
+# Only the built-in game and public domain test programs are used, never a commercial game.
+name: Tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 6 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Core
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install a graphics card made of software
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq mesa-vulkan-drivers libvulkan1
+          echo "VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" >> "$GITHUB_ENV"
+      - uses: actions/cache@v6
+        with:
+          path: test/out/programs
+          key: programs-${{ hashFiles('test/core/programs.cjs') }}
+      - run: npm test -- core
+
+  page:
+    name: Page (${{ matrix.part }})
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: playing
+            tests: plan touch sheets noblob leave sound
+          - part: online and builds
+            tests: builds life relay lag
+          - part: failures and website
+            tests: failures site
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm test -- ${{ matrix.tests }}
+
+  from-source:
+    name: The core from source
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      EMSCRIPTEN: 7.0.5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install Emscripten
+        run: |
+          git clone -q --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSCRIPTEN"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSCRIPTEN"
+      - name: Build
+        run: EMSDK="$RUNNER_TEMP/emsdk" npm run core
+      - name: Compare with the one in the repository
+        run: git diff --exit-code --stat -- core/out

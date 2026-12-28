@@ -92,9 +92,54 @@ function emulatorMain(scope) {
     core.HEAPU32.set(pads, core._web_pads() >>> 2);
     const t = performance.now();
     await core.run();
-    busyMs += performance.now() - t;
+    note(performance.now() - t);
     fields++;
     pushAudio(speed != 1);
+  }
+
+  // ---- what the last minute was like, for "How Prong runs here" ----
+  const Minute = 3600,
+    spent = new Float32Array(Minute), // what each of the last fields took
+    seconds = []; // one entry for every second: running totals, and the longest time without a new field in it
+  let checking = false,
+    ran = 0,
+    gap = 0,
+    lastField = 0,
+    before = { passes: 0, readbacks: 0 };
+  function note(ms) {
+    spent[ran++ % Minute] = ms;
+    busyMs += ms;
+  }
+  const Counters = ['blocks', 'bytes', 'merges', 'inUse', 'stops', 'programs', 'lookups']; // web_stat() in port.cpp
+  function totals() {
+    const all = { ...gpu.stats };
+    Counters.forEach((name, n) => (all[name] = core._web_stat(n) >>> 0));
+    return all;
+  }
+  function report() {
+    const n = Math.min(ran, Minute),
+      sorted = spent.slice(0, n).sort(),
+      at = share => (n ? sorted[Math.min(n - 1, Math.floor(n * share))] : 0),
+      whole = seconds.slice(1), // the totals of the first are where the counting starts
+      sum = name => whole.reduce((all, s) => all + s[name], 0),
+      now = seconds.at(-1)?.totals,
+      made = {};
+    for (const name in now) made[name] = now[name] - seconds[0].totals[name];
+    return {
+      seconds: sum('ms') / 1000,
+      fields: sum('fields'),
+      lost: sum('lost'),
+      typical: at(0.5),
+      slow: at(0.99),
+      worst: at(1),
+      gap: Math.max(0, ...whole.map(s => s.gap)),
+      losses: lostCount,
+      inUse: core._web_stat(3),
+      memory: core.memory.buffer.byteLength,
+      hz: displayHz,
+      rate: fieldRate,
+      made,
+    };
   }
 
   function present() {
@@ -112,19 +157,22 @@ function emulatorMain(scope) {
     if (++ticks % 150 == 0) checkSaves();
     if (ticks % 8 == 0) core.mergeModules(64, lock).catch(e => console.error('merge', e));
     if (now - statTime > 1000) {
-      const s = gpu.stats;
+      const s = totals();
       post({
         t: 'stat',
         fps: (fields * 1000) / (now - statTime),
         ms: fields ? busyMs / fields : 0,
         hz: displayHz,
-        passes: s.passes,
-        readbacks: s.readbacks,
+        passes: s.passes - before.passes,
+        readbacks: s.readbacks - before.readbacks,
         skipped,
         sent,
         net: net?.status(),
       });
-      s.passes = s.readbacks = 0;
+      before = s;
+      seconds.push({ ms: now - statTime, fields, lost: skipped, gap, totals: s });
+      if (seconds.length > 60) seconds.shift();
+      gap = 0;
       statTime = now;
       fields = 0;
       busyMs = 0;
@@ -181,7 +229,10 @@ function emulatorMain(scope) {
       if (net) await net.tick(n);
       else for (let i = 0; i < n; i++) await field();
       if (visible) present();
-      housekeeping(performance.now());
+      const done = performance.now();
+      if (lastField) gap = Math.max(gap, done - lastField);
+      lastField = done;
+      housekeeping(done);
     })
       .catch(error => {
         if (gpu.lost && !crash(error)) console.warn('during the loss', error);
@@ -199,7 +250,7 @@ function emulatorMain(scope) {
   function start() {
     if (running) return;
     running = true;
-    lastRaf = 0;
+    lastRaf = lastField = 0;
     owed = 0;
     statTime = performance.now();
     fields = 0;
@@ -220,6 +271,7 @@ function emulatorMain(scope) {
 
   // The browser has taken the graphics device away: memory ran low, a driver failed, or the phone slept for long. The
   // console is unharmed. It goes on from its own copy of memory, on a new device. Runs inside lock(), between two fields.
+  let lostCount = 0;
   const losses = [],
     rest = ms => new Promise(done => setTimeout(done, ms));
   async function heal() {
@@ -229,6 +281,7 @@ function emulatorMain(scope) {
     let trouble;
     post({ t: 'graphics', state: 'lost' });
     try {
+      lostCount++;
       losses.push(now);
       while (losses[0] < now - 60000) losses.shift();
       if (losses.length > 5) throw new Error('The graphics keep failing.'); // whatever is being drawn may be what breaks them
@@ -418,7 +471,7 @@ function emulatorMain(scope) {
       await core.run();
       const ms = performance.now() - t;
       this.cost = this.cost * 0.95 + ms * 0.05;
-      busyMs += ms;
+      note(ms);
     }
 
     // A guess costs a slow phone more than a fast one. Everybody tells the others how early their input should
@@ -569,8 +622,14 @@ function emulatorMain(scope) {
       }
       audioPort = m.audioPort || null;
       core = await startCore(N64Core, { wasmBinary: m.wasm, print() {}, printErr: s => console.warn(s), noJSPI: m.noJSPI }, gpu);
-      const info = gpu.adapter.info || {};
-      return { jspi: core.jspi, gpu: [info.vendor, info.architecture, info.description].filter(Boolean).join(' ') };
+      const info = gpu.adapter.info || {},
+        can = ['shader-f16', 'subgroups', 'timestamp-query'].filter(f => gpu.adapter.features?.has(f));
+      return {
+        jspi: core.jspi,
+        gpu: [info.vendor, info.architecture, info.description].filter(Boolean).join(' '),
+        can,
+        openMs: gpu.openMs,
+      };
     },
     async load(m) {
       // the cartridge first and the kept moment after it, so that a moment that no longer fits costs nothing else
@@ -630,6 +689,7 @@ function emulatorMain(scope) {
       start();
     },
     ping() {},
+    report,
     stop() {
       stop();
       return chain;
@@ -718,6 +778,42 @@ function emulatorMain(scope) {
     netFrame() {
       return net ? net.frame : 0;
     },
+    // The one-minute check (hand.js): as many fields as this device can do, one after the other. Its own turns inside
+    // lock(), so that translated code is still merged in between.
+    async check(m) {
+      checking = true;
+      await lock(() => calls.load({ rom: m.rom, ports: [1, 1, 1, 1], clock: 0 }));
+      const sums = [],
+        times = new Float32Array(Check.fields),
+        first = totals(),
+        started = performance.now();
+      let done = 0;
+      for (; done < Check.fields && checking; done++) {
+        await lock(async () => {
+          const at = core._web_pads() >>> 2;
+          for (let p = 0; p < 4; p++) core.HEAPU32[at + p] = Check.hand(done, p);
+          const t = performance.now();
+          await core.run();
+          times[done] = performance.now() - t;
+          core._web_audio_count();
+          present();
+          if (done % 2) await gpu.queue.onSubmittedWorkDone(); // no more than two pictures ahead of the GPU
+          if ((done + 1) % Check.every == 0) {
+            await core.sync();
+            sums.push(core._web_checksum(1) >>> 0);
+          }
+          if (gpu.lost) throw new Error('The graphics device was lost during the check.');
+        });
+        if (done % 8 == 0) core.mergeModules(64, lock).catch(e => console.error('merge', e));
+        if (done % 30 == 0) post({ t: 'check', done });
+      }
+      const ms = performance.now() - started,
+        last = totals(),
+        made = {};
+      for (const name in last) made[name] = last[name] - first[name];
+      const sorted = times.slice(0, done).sort();
+      return { done, ms, sums, made, typical: sorted[done >> 1], slow: sorted[Math.floor(done * 0.99)], worst: sorted[done - 1] };
+    },
     netChecksum() {
       return core._web_checksum(0) >>> 0;
     },
@@ -735,6 +831,9 @@ function emulatorMain(scope) {
     },
     visible(m) {
       visible = m.value;
+    },
+    checkStop() {
+      checking = false;
     },
     quit() {
       running = false;
@@ -785,7 +884,7 @@ function emulatorMain(scope) {
     const m = message;
     if (instant[m.t]) return instant[m.t](m);
     try {
-      const r = m.t == 'init' || m.t == 'stop' ? await calls[m.t](m) : await lock(() => calls[m.t](m));
+      const r = ['init', 'stop', 'check'].includes(m.t) ? await calls[m.t](m) : await lock(() => calls[m.t](m));
       post({ t: 'reply', id: m.id, r });
     } catch (error) {
       console.error(m.t, error);

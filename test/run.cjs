@@ -1,7 +1,63 @@
-// Runs the quick tests, one after the other: node test/run.cjs [name ...]
-const { spawnSync } = require('child_process'), path = require('path');
-const all = [['plan', 'layout on 73 screens'], ['touch', 'every control by touch'], ['sheets', 'menus, save states, controllers'], ['noblob', 'a device that can\'t read temporary files'], ['leave', 'leaving a game keeps the moment'], ['sound', 'sound without gaps', 'worklet', '9000'], ['sound', 'sound without a worklet', 'refused', '9000'], ['life', 'online: late join, desync, leaving, invites'], ['relay', 'online: packets passed on by the host'], ['failures', 'broken graphics, engines, moments and storage'], ['site', 'as a website: offline copy and updates']];
-// what a test has to have printed, beyond ending well
-const want = { plan: /^0 with remarks/m, sheets: /state restores true/, leave: /Continue/, sound: /"gaps":0/ }; let bad = 0;
-for (const [name, what, ...args] of all) { if (process.argv.length > 2 && !process.argv.includes(name)) continue; const t = Date.now(), r = spawnSync('node', [path.join(__dirname, name + '.cjs'), ...args], { encoding: 'utf8', timeout: 600000 }), text = r.stdout + r.stderr, good = r.status === 0 && !/^FAIL|PAGEERROR/m.test(text) && (!want[name] || want[name].test(text)); if (!good) bad++; console.log(good ? 'ok  ' : 'FAIL', what, ((Date.now() - t) / 1000).toFixed(0) + ' s'); if (!good) console.log(text.split('\n').filter(l => !/ warning /.test(l)).slice(-12).join('\n')); }
+// Runs the tests, one after the other.
+// node test/run.cjs               all of them
+// node test/run.cjs core          those without a browser; "page" for those with one
+// node test/run.cjs plan touch    only these
+const { spawnSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const demo = path.join(__dirname, '../demo/bumper.z64');
+// name, what it is about, what it has to have printed beyond ending well, arguments
+const core = [
+  ['lint', 'names and line lengths', /no remarks/],
+  ['packed', 'the page belongs to its sources'],
+  ['core/check', 'the one-minute check, and the work a field takes', /6 of 6/],
+  ['core/state', 'kept moments continue exactly', /fresh differ after -1 used and fresh after -1/, demo],
+  ['core/rollback', 'going back and running again', /0 refused, 0 mismatches, end identical/, demo],
+  ['core/ports', 'controllers coming and going', /identical to the saver/, demo],
+  ['core/lost', 'the graphics device taken away', /Consoles stay equal/, demo],
+  ['core/lost', 'the same without JSPI', /Consoles stay equal/, demo, 'nojspi'],
+  ['core/programs', '170 processor programs'],
+];
+const page = [
+  ['plan', 'layout on 73 screens', /^0 with remarks/m],
+  ['touch', 'every control by touch'],
+  ['sheets', 'menus, save states, controllers', /state restores true/],
+  ['noblob', "a device that can't read temporary files"],
+  ['leave', 'leaving a game keeps the moment', /Continue/],
+  ['sound', 'sound without gaps', /"gaps":0/, 'worklet', '9000'],
+  ['sound', 'sound without a worklet', /"gaps":0/, 'refused', '9000'],
+  ['builds', 'names of builds, the report and the check'],
+  ['life', 'online: late join, desync, leaving, invites'],
+  ['relay', 'online: packets passed on by the host'],
+  ['lag', 'online: a bad connection'],
+  ['failures', 'broken graphics, engines, moments and storage'],
+  ['site', 'as a website: offline copy and updates'],
+];
+
+const wanted = process.argv.slice(2);
+const tests = [...core.map(t => ['core', ...t]), ...page.map(t => ['page', ...t])].filter(
+  ([group, name]) => !wanted.length || wanted.includes(group) || wanted.includes(name) || wanted.includes(name.replace('core/', ''))
+);
+if (!tests.length) {
+  console.log('No such test. There are:', [...new Set([...core, ...page].map(t => t[0]))].join(' '));
+  process.exit(1);
+}
+const jspi = spawnSync(process.execPath, ['--experimental-wasm-jspi', '-e', 'process.exit(WebAssembly.Suspending ? 0 : 1)']).status === 0;
+const table = ['| | Test | Seconds |', '|---|---|---|'];
+let bad = 0;
+for (const [group, name, what, want, ...args] of tests) {
+  const start = Date.now();
+  const flags = group == 'core' && jspi ? ['--experimental-wasm-jspi'] : [];
+  const run = spawnSync(process.execPath, [...flags, path.join(__dirname, name + '.cjs'), ...args], { encoding: 'utf8', timeout: 900000 });
+  const text = run.stdout + run.stderr;
+  const good = run.status === 0 && !/^FAIL|PAGEERROR/m.test(text) && (!want || want.test(text));
+  const seconds = ((Date.now() - start) / 1000).toFixed(0);
+  if (!good) bad++;
+  console.log(good ? 'ok  ' : 'FAIL', what, seconds + ' s');
+  if (!good) console.log(text.split('\n').filter(l => !/ warning |^Warning/.test(l)).slice(-40).join('\n'));
+  else if (name == 'core/check') console.log(text.split('\n').filter(l => /per field|takes/.test(l)).join('\n'));
+  table.push(`| ${good ? '✅' : '❌'} | ${what} | ${seconds} |`);
+}
+if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, table.join('\n') + '\n\n');
 process.exit(bad ? 1 : 0);

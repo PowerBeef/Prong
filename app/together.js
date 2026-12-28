@@ -17,6 +17,7 @@ const Net = {
     room.left = p => this.left(p);
     room.arrived = p => {
       if (this.playing && !this.order.includes(p.id) && p.info.game == this.game.id && this.order.length < 4 && !this.mending) {
+        if (!sameEngine(p)) return toast(`${p.info.name} has another version of Prong and can't join.`);
         toast(`${p.info.name} joined.`);
         this.start(this.game, true).catch(oops);
       }
@@ -79,7 +80,7 @@ const Net = {
   // The host decides everything that has to be equal, sends it, and the players start at the same frame.
   async start(game, state) {
     const room = this.room,
-      live = room.live().filter(p => p.info.game == game.id);
+      live = room.live().filter(p => p.info.game == game.id && sameEngine(p));
     if (!live.length) throw new Error('Nobody else is ready with this cartridge yet.');
     this.order = [room.id, ...live.map(p => p.id)].slice(0, 4);
     this.ready = new Set();
@@ -98,6 +99,7 @@ const Net = {
       expansion: settings.expansion,
       state: !!data,
       session: randomId(),
+      engine: Build.engine,
     });
     for (const p of live) {
       p.say({ k: 'start', ...setup });
@@ -141,7 +143,7 @@ const Net = {
     } finally {
       settings.expansion = keepExpansion;
     }
-    if (info.trouble) throw new Error('The host plays another version of Prong. Open the page again on both sides, then join once more.');
+    if (info.trouble) throw new Error("The host's game doesn't open here.");
     await Engine.call('netStart', {
       players: setup.order.length,
       me: setup.order.indexOf(this.room.id),
@@ -169,12 +171,17 @@ const Net = {
       this.setup = m;
       this.order = m.order;
       this.pending = {};
+      if (m.engine != Build.engine) {
+        this.setup = null;
+        throw new Error('The host has another version of Prong, so the two games would drift apart. Both need the newest one.');
+      }
       if (!this.gameFor(m.game)) {
         p.say({ k: 'missing' });
         throw new Error("The host started a game you don't have.");
       }
     } else if (m.k == 'saves' || (m.k == 'data' && m.what == 'state')) {
       const setup = this.setup;
+      if (!setup) return;
       await this.enter(
         setup,
         m.k == 'saves' ? { saves: Object.fromEntries(Object.entries(m.saves).map(([k, v]) => [k, base64url.from8(v)])) } : { data: m.data }
@@ -316,7 +323,9 @@ const people = room => {
     ],
     seats = (room.host ? room.info.seats : Net.hostPeer()?.info.seats) || [],
     seat = p => (p.host ? -1 : seats.includes(p.id) ? seats.indexOf(p.id) : 9),
-    state = p => (p.host ? 'Host' : p.game && p.game == Net.game?.id ? 'Ready' : p.you ? '' : 'Needs the cartridge');
+    other = p => !p.you && p.build?.engine != Build.engine,
+    state = p =>
+      p.host ? 'Host' : other(p) ? 'Another version' : p.game && p.game == Net.game?.id ? 'Ready' : p.you ? '' : 'Needs the cartridge';
   all.sort((a, b) => seat(a) - seat(b));
   return `<ul class="people">${all
     .map(
@@ -325,6 +334,16 @@ const people = room => {
     )
     .join('')}
   </ul>`;
+};
+// Two builds would drift apart, so they can't start together. Says who has to update, and offers it where that is here.
+const versions = room => {
+  const others = room.live().filter(p => p.info.name && !sameEngine(p) && (room.host || p.id == room.hostId));
+  if (!others.length) return '';
+  const names = others.map(p => esc(p.info.name)).join(' and ');
+  if (others.every(older))
+    return `<p class="lead">${names} ${others.length > 1 ? 'have' : 'has'} an older version of Prong. It has to be updated there first.</p>`;
+  return `<p class="lead">Your Prong is older than the one ${names} ${others.length > 1 ? 'have' : 'has'}.</p>
+    <button class="accent" data-do="update" style="width:100%">Update Prong</button><p></p>`;
 };
 const choose = game => game || Player.game || games[0] || Demo;
 async function hostRoom(game) {
@@ -343,7 +362,7 @@ async function hostRoom(game) {
     throw error;
   });
   Net.view = () => {
-    const ready = room.live().filter(p => p.info.game == Net.game.id).length,
+    const ready = room.live().filter(p => p.info.game == Net.game.id && sameEngine(p)).length,
       seats = [room.id, ...room.live().map(p => p.id)];
     if (String(seats) != String(room.info.seats)) {
       room.info.seats = seats;
@@ -352,7 +371,7 @@ async function hostRoom(game) {
     sheet(
       'Your room',
       `<p>Tell your friends this code${link ? ' or send them the link' : ''}.</p><div class="code">${code}</div>
-        <p></p>${link ? '<button data-do="share" style="width:100%">Send the link</button>' : ''}${people(room)}<div class="set">
+        <p></p>${link ? '<button data-do="share" style="width:100%">Send the link</button>' : ''}${people(room)}${versions(room)}<div class="set">
         <span>Cartridge</span>
         <select id="roomGame">${[...games, ...(games.some(g => g.id == Demo.id) ? [] : [Demo])]
           .map(
@@ -371,6 +390,7 @@ async function hostRoom(game) {
               ? navigator.share({ title: 'Prong', text: `Join my game. Room code ${code}`, url: link }).catch(() => {})
               : navigator.clipboard.writeText(link).then(() => toast('Link copied.')),
           go: () => Net.start(Net.game),
+          update: () => update(),
         });
         $('roomGame').onchange = e => {
           Net.game = Net.gameFor(e.target.value);
@@ -421,11 +441,12 @@ function guestView(room) {
   sheet(
     host ? `${host.name}'s room` : 'Joining',
     host
-      ? `${people(room)}<p class="lead">${ready}</p>
+      ? `${people(room)}${versions(room) || `<p class="lead">${ready}</p>`}
         ${have ? '' : '<button class="accent" data-do="add" style="width:100%">Add cartridge</button>'}`
       : `<p>Looking for the room</p><div class="bar"><i style="width:60%"></i></div>`,
     body =>
       act(body, {
+        update: () => update(room.code),
         add: () => {
           pick(async f => {
             await addFiles([f]);
@@ -444,12 +465,12 @@ async function inviteText(game) {
   toast('Preparing the invite.');
   const invite = await room.invite();
   Net.view = () => {
-    const ready = room.live().length;
-    if (ready) {
+    if (room.live().length) {
+      const start = `<button class="accent join" data-do="go" style="width:100%">Start ${esc(Net.game.name)}</button>`;
       sheet(
         'Your room',
-        `${people(room)}<button class="accent join" data-do="go" style="width:100%">Start ${esc(Net.game.name)}</button>`,
-        b => act(b, { go: () => Net.start(Net.game) }),
+        `${people(room)}${versions(room) || start}`,
+        b => act(b, { go: () => Net.start(Net.game), update: () => update() }),
         sheet.closed
       );
     }
