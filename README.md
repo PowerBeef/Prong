@@ -4,6 +4,8 @@
 
 ![The library, and the player upright and on its side](docs/screens.png)
 
+**[Play in your browser](https://powerbeef.github.io/Prong/)** or **[download the file](https://github.com/PowerBeef/Prong/releases/latest/download/prong.html)**
+
 [![Tests](https://github.com/PowerBeef/Prong/actions/workflows/tests.yml/badge.svg)](https://github.com/PowerBeef/Prong/actions/workflows/tests.yml)
 
 Prong runs the [ares](https://ares-emu.net) N64 core as WebAssembly and draws with WebGPU. Everything is in [`dist/prong.html`](dist/prong.html): no install, no server, no account.
@@ -22,14 +24,16 @@ One small original game, Bumper Stars, is built in, so there is something to pla
 
 ## Use it
 
-Open `dist/prong.html` in a browser with WebGPU:
+Open <https://powerbeef.github.io/Prong/>. It needs a browser with WebGPU:
 
 | | |
 |---|---|
 | iPhone, iPad, Mac | Safari on version 26 or later |
 | Android, Windows, ChromeOS | A current Chrome or another Chromium browser |
 
-For online play, and to keep it on the Home Screen, host the file on an `https` address. Put `sw.js` next to it and it also works offline: the stored copy opens at once, and a newer version is fetched behind it for the next time.
+Add it to the Home Screen to play full screen. Once opened, it also works offline: the stored copy opens at once, and a newer version is fetched behind it for the next time.
+
+On a computer you can also [download `prong.html`](https://github.com/PowerBeef/Prong/releases/latest/download/prong.html) and open it from disk. On a phone, use the address above: phones often only show a preview of a downloaded page. To host it yourself, put the file on an `https` address, with `app/sw.js` next to it if it should work offline.
 
 Add your own cartridge files (`.z64`, `.n64`, `.v64` or a `.zip` of one). They stay on your device. **No commercial games are included, and please don't ask for any.**
 
