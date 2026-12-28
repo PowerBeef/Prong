@@ -113,18 +113,13 @@ struct sljit_compiler {
   std::vector<int> jumpTarget;  // of each jump: the number of its label
   int labels = 0;
   uint32_t args[3];           // the three arguments are fixed addresses, so they are folded into the code
-  int owner = 0;
-  int inexact = 0, weird = 0;   // when set, float instructions also leave status bits in R3
   uint32_t segment = 0;
 };
 sljit_compiler* sljit_create_compiler(void*);
 void sljit_free_compiler(sljit_compiler*);
 uint32_t webjit_finish(sljit_compiler*);   // returns a function table index
-uint32_t webjit_live(int owner);
-void webjit_reset(int owner);              // forget the functions of one recompiler (0 CPU, 1 RSP)
+void webjit_reset();                       // forget all functions
 void webjit_signature(uint32_t function, const char* sig);  // teach the call emitter a function's real type
-void webjit_fpu_flags(sljit_compiler*, int inexact, int weird);
-void webjit_fcvt(sljit_compiler*, sljit_s32 d, sljit_s32 s, bool srcDouble, bool dst64, int mode);  // 0 nearest 1 truncate 2 up 3 down
 void sljit_set_label(sljit_jump*, sljit_label*);
 sljit_label* sljit_emit_label(sljit_compiler*);
 sljit_jump* sljit_emit_jump(sljit_compiler*, sljit_s32 type);

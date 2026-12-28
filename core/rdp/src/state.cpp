@@ -169,6 +169,7 @@ API bool web_restore(u32 frame) {
   u8* p = epoch.chips.data();
   for(auto& blob : blobs) std::memcpy(blob.data, p, blob.size), p += blob.size;
   if(std::memcmp(code, rsp.imem.data, 4096)) rsp.recompiler.invalidate();
+  cpu.recompiler.forgetPages();
   gpu_log_tmem(current % Depth, 1);
   vulkan.implementation->processor.renderer.tmem_instance_stale = true;
   //run this frame with the log it already has: pages saved in it keep their original contents
@@ -202,7 +203,7 @@ API u32 web_checksum(bool everything) {
   u64 h = 14695981039346656037ull;
   auto mix = [&](const void* data, u32 size) { auto p = (const u64*)data; for(u32 n = 0; n < size / 8; n++) h = (h ^ p[n]) * 1099511628211ull, h ^= h >> 29; };
   mix(&cpu.ipu.r, sizeof(cpu.ipu.r)); mix(&cpu.ipu.pc, 8); mix(&cpu.scc.count, 8); mix(&cpu.fpu.r, sizeof(cpu.fpu.r));
-  for(auto& line : cpu.dcache.lines) mix(line.words, sizeof line.words);
+  for(auto& words : cpu.dcache.words) mix(words, sizeof words);
   mix(rsp.dmem.data, 4096); mix(rsp.imem.data, 4096);
   if(everything) { mix(rdram.ram.data, rdram.ram.size); mix(webHidden, rdram.ram.size / 2); }
   return h ^ h >> 32;

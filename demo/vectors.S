@@ -2,8 +2,18 @@
 .set noat
 .text
 .global exception_entry, exception_end, idle_wait
-# copied to 0x80000180: counts vertical blanks, acknowledges what else may come up
+# copied to 0x80000180: counts vertical blanks, acknowledges what else may come up, steps over what the processor refuses
 exception_entry:
+  mfc0  $k1, $13
+  andi  $k1, $k1, 0x7c
+  beqz  $k1, 2f
+  mfc0  $k1, $14
+  addiu $k1, $k1, 4
+  mtc0  $k1, $14
+  nop
+  eret
+  nop
+2:
   lui   $k0, 0xa430
   lw    $k1, 8($k0)
   andi  $k1, $k1, 8

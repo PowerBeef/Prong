@@ -270,6 +270,7 @@ function gameSheet(game) {
                     async yes() {
                       Unstored.delete(game.id);
                       for (const s of ['games', 'roms', 'saves']) await Store.remove(s, game.id);
+                      await Store.remove('kv', codeOf(game));
                       for (const k of ['auto', 'earlier', 'old', 1, 2, 3]) await Store.remove('states', game.id + ':' + k);
                       closeSheet();
                       showLibrary();
@@ -414,7 +415,7 @@ const Engine = {
   turn: 0,
   broken: false,
   waiting: new Map(),
-  limits: { stop: 5, saves: 5, ping: 5, saveState: 7, init: 90, other: 30 }, // how many seconds without a sign of life mean that it hangs
+  limits: { stop: 5, saves: 5, ping: 5, saveState: 7, code: 7, init: 90, other: 30 }, // how many seconds without a sign of life mean that it hangs
   async start() {
     const turn = this.turn,
       hear = m => {
@@ -580,8 +581,11 @@ const momentOf = (game, slot = 'auto') => Store.get('states', game.id + ':' + sl
 const Unstored = new Map(); // what a game saved and this device refused to store: tried again, and offered as a file
 const touch = new TouchController($('touch'));
 Pads.send = (i, v) => Engine.send('pad', { i, v });
+// A game's code as this build of the core translated it, from one session to the next.
+const codeOf = game => 'code:' + game.id;
 async function loadGame(game, { state, saves, ports, clock, region } = {}) {
-  const rom = game.id == Demo.id ? await unpack('demo-rom') : await Cart.rom(game.id);
+  const rom = game.id == Demo.id ? await unpack('demo-rom') : await Cart.rom(game.id),
+    kept = await Store.get('kv', codeOf(game)).catch(() => null);
   const info = await Engine.call('load', {
     rom,
     state,
@@ -590,6 +594,7 @@ async function loadGame(game, { state, saves, ports, clock, region } = {}) {
     clock,
     region,
     expansion: settings.expansion,
+    code: kept?.core == Build.core ? kept.data : null,
   });
   Player.game = game;
   Player.info = info;
@@ -738,6 +743,14 @@ async function keep(slot = 'auto') {
     console.error('state', error);
     wrong.state = error;
   }
+  // last, and nothing to worry about if it fails: it only saves time
+  if (slot == 'auto')
+    try {
+      const data = await Engine.call('code');
+      if (data) await Store.put('kv', codeOf(game), { core: Build.core, data });
+    } catch (error) {
+      console.warn('code', error);
+    }
   return wrong;
 }
 async function storeSaves(saves) {
@@ -816,6 +829,7 @@ async function stopped(m = Player.trouble || {}) {
   if (Net.room) Net.leave();
   if (!game) return;
   const wrong = m.whole && !Engine.broken ? await keep() : null;
+  if (!m.whole) Store.remove('kv', codeOf(game)).catch(() => {}); // in case that is what went wrong
   Engine.broken = true;
   $('hint').textContent = 'The game stopped.';
   const auto = await momentOf(game);

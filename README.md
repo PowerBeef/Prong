@@ -58,7 +58,7 @@ The first run fetches ares at the commit in `core/ares.commit` and applies `core
 | Folder | What is in it |
 |---|---|
 | `app/` | The page: library, player, touch controls, controllers, online play, sound |
-| `core/` | What turns ares into a web core: glue, WebAssembly recompiler back end, WebGPU renderer, rollback |
+| `core/` | What turns ares into a web core: glue, translation to WebAssembly, WebGPU renderer, rollback |
 | `demo/` | Bumper Stars, the built-in game, with its source |
 | `test/` | Tests, in a browser and on the core alone |
 | `dist/` | The finished page |
@@ -83,15 +83,21 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 | `core/check` | The one-minute check: the console's memory at six points, and the work a field takes. It fails when a count grows by more than 5 % |
 | `pace` | The right number of the console's fields at every refresh of the display, and making up for delays |
 | `core/programs` | 170 processor programs by PeterLemon, by the PASS and FAIL on their screens. `programs.json` lists what doesn't pass yet |
+| `core/translate` | Interpreted and translated code do the same: 20,000 random pieces of code, and a game played five ways |
 | `core/state`, `rollback`, `ports`, `lost` | Kept moments, going back in time, controllers, a graphics device that goes away |
 | `failures` | Broken graphics, engines, moments and storage. Nothing good may be lost |
 | `builds` | Names of builds, the report, rooms with two versions |
+| `code` | Translated code kept from one session to the next; code of another build or damaged code |
 | `lag`, `life`, `relay` | Online play, also over a bad connection |
 | `site` | The website, with its offline copy, at its real address. Needs `openssl` |
 
 After a change that is meant to change them, `core/check` and `core/programs` write new values with `--write`. Set `CHROME` to use another browser. On a computer without a graphics card, `VK_DRIVER_FILES` can point to a software Vulkan driver, and `test/software-gpu.sh` makes a browser that uses it.
 
 The core tests need Node 24 with `--experimental-wasm-jspi` for the way that phones with a recent browser take; `npm test` sees to that.
+
+## How the console's code runs
+
+The main processor's code is interpreted first. What runs 16 times is translated to WebAssembly (`core/translate.cpp`), a few blocks at a time, with about 30 to 40 bytes for an instruction. Which of the two ways a block runs never shows in what the console does, so two players may differ in it. When you leave a game, its translated code is kept in the browser, up to 8 MB, and the next start uses it again. The RSP's code goes through ares' own recompiler, with a WebAssembly back end behind the interface of sljit (`core/sljit.cpp`).
 
 ## How accurate it is
 

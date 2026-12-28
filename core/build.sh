@@ -17,9 +17,9 @@ for m in memory system cartridge cic controller dd mi vi ai pi pif ri si rdram c
 SRC="$SRC $(ls web/rdp/src/*.cpp)"
 objs=""; jobs=0
 for f in $SRC; do o=$OUT/obj/$(echo $f | tr / _).o; objs="$objs $o"
-  if [ ! -f $o ] || [ -n "$ALL" ] || [ -n "$(find $f $(dirname $f)/*.cpp ares/n64 web/rdp/src web/*.h nall/nall/soft-fpu.hpp \( -path "$(dirname $f)/*.cpp" -o -name "*.hpp" -o -name "*.h" \) -newer $o -print -quit)" ]; then echo "$f $o"; fi; done > $OUT/obj/jobs.txt
+  if [ ! -f $o ] || [ -n "$ALL" ] || [ -n "$(find $f $(dirname $f)/*.cpp ares/n64 web/rdp/src web/*.h web/translate.hpp web/translate.cpp nall/nall/soft-fpu.hpp \( -path "$(dirname $f)/*.cpp" -o -name "*.hpp" -o -name "*.h" -o -name "translate.cpp" \) -newer $o -print -quit)" ]; then echo "$f $o"; fi; done > $OUT/obj/jobs.txt
 [ -s $OUT/obj/jobs.txt ] && xargs -P "$(nproc)" -L 1 sh -c 'em++ '"$FLAGS"' -c "$0" -o "$1" 2>"$1.txt" || { echo "FAILED $0"; grep -m6 "error:" "$1.txt"; }' < $OUT/obj/jobs.txt
 for f in $SRC; do o=$OUT/obj/$(echo $f | tr / _).o; [ -f $o ] || exit 1; objs2="$objs2 $o"; done
-$NOLINK em++ $OPT -msimd128 $objs2 -o $OUT/core.js --js-library web/library.js -sMODULARIZE=1 -sEXPORT_NAME=N64Core -sALLOW_TABLE_GROWTH=1 -sINITIAL_MEMORY=234881024 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=1GB -sSTACK_SIZE=1048576 -sFILESYSTEM=0 -sENVIRONMENT=web,worker,node -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32,HEAPF32,HEAP32,UTF8ToString,wasmTable -sERROR_ON_UNDEFINED_SYMBOLS=1 $LINK 2>&1 | grep -v "warning" | head -30
+$NOLINK em++ $OPT -msimd128 $objs2 -o $OUT/core.js --js-library web/library.js -sMODULARIZE=1 -sEXPORT_NAME=N64Core -sALLOW_TABLE_GROWTH=1 -sINITIAL_MEMORY=209715200 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=1GB -sSTACK_SIZE=1048576 -sFILESYSTEM=0 -sENVIRONMENT=web,worker,node -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32,HEAPF32,HEAP32,UTF8ToString,wasmTable -sERROR_ON_UNDEFINED_SYMBOLS=1 $LINK 2>&1 | grep -v "warning" | head -30
 ls -la $OUT/core.js $OUT/core.wasm | awk '{print $5,$9}'
 [ -f $OUT/core.wasm ] && node web/describe.cjs $OUT

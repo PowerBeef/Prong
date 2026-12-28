@@ -13,9 +13,9 @@
 using C = sljit_compiler; using u8 = uint8_t; using u32 = uint32_t; using u64 = uint64_t; using s64 = int64_t; using s32 = int32_t;
 
 // locals: 0-2 parameters, 3 dispatch state (i32), 4 zero flag, 5 other flag (i32), 6-7 i32 scratch,
-// 8-23 general registers (i64), 24-27 i64 scratch, 28-31 float registers (i64 bits), 32-33 compare operands (f64), 34 v128
-enum { L_STATE = 3, L_FZ = 4, L_FV = 5, L_T32 = 6, L_T32B = 7, L_REG = 8, L_T64 = 24, L_T64B = 25, L_FREG = 28, L_FA = 32, L_FB = 33, L_FR = 34, L_FS = 35, L_V = 36 };
-enum : u8 { I32 = 0x7f, I64 = 0x7e, F32 = 0x7d, F64 = 0x7c, V128 = 0x7b };
+// 8-23 general registers (i64), 24-27 i64 scratch, 28 v128
+enum { L_STATE = 3, L_FZ = 4, L_FV = 5, L_T32 = 6, L_T32B = 7, L_REG = 8, L_T64 = 24, L_T64B = 25, L_V = 28 };
+enum : u8 { I32 = 0x7f, I64 = 0x7e, V128 = 0x7b };
 
 static std::unordered_map<std::string, int> typeIds = {{"viii", 0}}; static std::vector<std::string> types = {"viii"};  // blocks themselves are of type 0
  static std::unordered_map<u32, std::string> signatures;
@@ -90,7 +90,7 @@ static C* resting = nullptr;
 sljit_compiler* sljit_create_compiler(void*) {
   if(!resting) { auto c = new C; c->code.reserve(256 * 1024); c->items.reserve(8192); return c; }
   auto c = resting; resting = nullptr;
-  c->code.clear(); c->items.clear(); c->jumpTarget.clear(); c->labels = 0; c->owner = c->inexact = c->weird = 0; c->segment = 0;
+  c->code.clear(); c->items.clear(); c->jumpTarget.clear(); c->labels = 0; c->segment = 0;
   return c;
 }
 void sljit_free_compiler(C* c) { if(resting) delete c; else resting = c; }
@@ -112,20 +112,7 @@ static void negate(C* c) { op(c, 0x45); }
 static void condition(C* c, int type) {
   type &= 0xff & ~SLJIT_32;
   if(type <= SLJIT_NOT_EQUAL) { lget(c, L_FZ); if(type & 1) negate(c); return; }
-  if(type < SLJIT_F_EQUAL) { lget(c, L_FV); if(type & 1) negate(c); return; }
-  auto cmp = [&](u8 o) { lget(c, L_FA); lget(c, L_FB); op(c, o); };
-  switch(type & ~1) {   // f64: eq 61 ne 62 lt 63 gt 64 le 65 ge 66
-  case SLJIT_F_EQUAL: case SLJIT_ORDERED_EQUAL: cmp(0x61); break;
-  case SLJIT_F_LESS: case SLJIT_ORDERED_LESS: cmp(0x63); break;
-  case SLJIT_F_GREATER: cmp(0x65); negate(c); break;           // so that "less or equal" is false for NaN
-  case SLJIT_ORDERED_GREATER: cmp(0x64); break;
-  case SLJIT_UNORDERED: lget(c, L_FA); lget(c, L_FA); op(c, 0x62); lget(c, L_FB); lget(c, L_FB); op(c, 0x62); op(c, 0x72); break;
-  case SLJIT_UNORDERED_OR_EQUAL: cmp(0x63); cmp(0x64); op(c, 0x72); negate(c); break;
-  case SLJIT_UNORDERED_OR_LESS: cmp(0x66); negate(c); break;
-  case SLJIT_UNORDERED_OR_GREATER: cmp(0x65); negate(c); break;
-  default: assert(!"condition");
-  }
-  if(type & 1) negate(c);
+  assert(type < SLJIT_F_EQUAL); lget(c, L_FV); if(type & 1) negate(c);
 }
 sljit_jump* sljit_emit_jump(C* c, s32 type) { if((type & 0xff) != SLJIT_JUMP) condition(c, type); return addJump(c, (type & 0xff) == SLJIT_JUMP ? 0 : 1); }
 static u8 intCompare(int type, bool wide) {
@@ -137,37 +124,10 @@ sljit_jump* sljit_emit_cmp(C* c, s32 type, s32 a, sljit_sw aw, s32 b, sljit_sw b
   if(wide) push64(c, a, aw), push64(c, b, bw); else push32(c, a, aw), push32(c, b, bw);
   op(c, intCompare(type, wide)); return addJump(c, 1);
 }
-static void fpush(C* c, s32 s, sljit_sw w, bool dbl) {  // pushes f32 or f64
-  if(s & SLJIT_MEM) { u32 o = address(c, s, w); op(c, dbl ? 0x2b : 0x2a); memarg(c, o); return; }
-  lget(c, L_FREG + s - 1); if(dbl) op(c, 0xbf); else { op(c, 0xa7); op(c, 0xbe); }
-}
-static void fstore(C* c, s32 d, u32 o, bool dbl) {
-  if(d & SLJIT_MEM) { op(c, dbl ? 0x39 : 0x38); memarg(c, o); return; }
-  if(dbl) op(c, 0xbd); else { op(c, 0xbc); op(c, 0xad); } lset(c, L_FREG + d - 1);
-}
-static void fcompare(C* c, bool dbl, s32 a, sljit_sw aw, s32 b, sljit_sw bw) {
-  fpush(c, a, aw, dbl); if(!dbl) op(c, 0xbb); lset(c, L_FA); fpush(c, b, bw, dbl); if(!dbl) op(c, 0xbb); lset(c, L_FB);
-}
-sljit_jump* sljit_emit_fcmp(C* c, s32 type, s32 a, sljit_sw aw, s32 b, sljit_sw bw) { fcompare(c, !(type & SLJIT_32), a, aw, b, bw); condition(c, type); return addJump(c, 1); }
 void sljit_emit_return_void(C* c) { op(c, 0x0f); cut(c); c->items.back().type = 1; }
 static void callFunction(C* c, u32 f);
-extern "C" u64 webjit_umulh(u64 a, u64 b) { return (unsigned __int128)a * b >> 64; }
-extern "C" u64 webjit_smulh(s64 a, s64 b) { return (__int128)a * b >> 64; }
 static bool fresh = true;
 static void init() { if(!fresh) return; fresh = false; typeId("viii"); }
-void sljit_emit_op0(C* c, s32 o) {
-  bool wide = !(o & SLJIT_32); o &= 0xff; int r0 = regLocal(SLJIT_R0), r1 = regLocal(SLJIT_R1);
-  if(o == SLJIT_BREAKPOINT) { op(c, 0x00); return; }
-  if(o == SLJIT_LMUL_UW || o == SLJIT_LMUL_SW) {
-    u32 f = (u32)(uintptr_t)(o == SLJIT_LMUL_UW ? (void*)webjit_umulh : (void*)webjit_smulh);
-    lget(c, r0); lget(c, r1); ci32(c, f); op(c, 0x11); leb(c->code, typeId("lll")); op(c, 0); lset(c, L_T64);
-    lget(c, r0); lget(c, r1); op(c, 0x7e); lset(c, r0); lget(c, L_T64); lset(c, r1); return;
-  }
-  bool sign = o == SLJIT_DIVMOD_SW;
-  auto a = [&](int r) { lget(c, r); if(!wide) { if(sign) op(c, 0xc4); else { op(c, 0xa7); op(c, 0xad); } } };
-  a(r0); a(r1); op(c, sign ? 0x7f : 0x80); lset(c, L_T64); a(r0); a(r1); op(c, sign ? 0x81 : 0x82); lset(c, r1); lget(c, L_T64); lset(c, r0);
-  if(!wide) for(int r : {r0, r1}) { lget(c, r); op(c, 0xa7); op(c, 0xad); lset(c, r); }
-}
 void sljit_emit_op1(C* c, s32 o, s32 d, sljit_sw dw, s32 s, sljit_sw sw) {
   bool wide = !(o & SLJIT_32); int k = o & 0xff; int bits = wide ? 64 : 32; bool sign = false;
   switch(k) { case SLJIT_MOV: break; case SLJIT_MOV_U8: bits = 8; break; case SLJIT_MOV_S8: bits = 8; sign = true; break; case SLJIT_MOV_U16: case SLJIT_REV_U16: bits = 16; break;
@@ -234,82 +194,6 @@ void sljit_emit_select(C* c, s32 type, s32 d, s32 a, sljit_sw aw, s32 b) {
   if(wide) push64(c, a, aw), push64(c, b, 0); else push32(c, a, aw), push32(c, b, 0);
   condition(c, type); op(c, 0x1b); after(c, d, 0, wide, 0);
 }
-void sljit_emit_fcopy(C* c, s32 o, s32 f, s32 r) {
-  bool dbl = !(o & SLJIT_32); bool to = (o & 0xff) == SLJIT_COPY_TO_F64;
-  lget(c, to ? regLocal(r) : L_FREG + f - 1); if(!dbl) { op(c, 0xa7); op(c, 0xad); } lset(c, to ? L_FREG + f - 1 : regLocal(r));
-}
-void webjit_fpu_flags(C* c, int i, int w) { c->inexact = i; c->weird = w; }
-static bool productDiffers(double a, double b, double r);
-extern "C" int webjit_inexact(double a, double b, double r) { return productDiffers(a, b, r); }
-static void cf64(C* c, double v) { op(c, 0x44); u8 b[8]; memcpy(b, &v, 8); c->code.insert(c->code.end(), b, b + 8); }
-// stack: i32 inexact. FR holds the result as f64. Leaves status bits in R3.
-static void status(C* c, bool dbl) {
-  lset(c, L_T32);
-  lget(c, L_FR); op(c, 0x99); ltee(c, L_FS); cf64(c, dbl ? 0x1p-1022 : 0x1p-126); op(c, 0x64); lget(c, L_FS); cf64(c, INFINITY); op(c, 0x63); op(c, 0x71);
-  lget(c, L_FS); cf64(c, 0); op(c, 0x61); lget(c, L_T32); negate(c); op(c, 0x71); op(c, 0x72); lset(c, L_T32B);
-  lget(c, L_T32); ci32(c, c->inexact); op(c, 0x6c); ci32(c, c->weird); lget(c, L_T32B); op(c, 0x1b); op(c, 0xad); lset(c, regLocal(SLJIT_R3));
-}
-static void noStatus(C* c) { ci64(c, 0); lset(c, regLocal(SLJIT_R3)); }
-static void onlyInexact(C* c) { ci32(c, c->inexact); op(c, 0x6c); op(c, 0xad); lset(c, regLocal(SLJIT_R3)); }
-void webjit_fcvt(C* c, s32 d, s32 s, bool dbl, bool wide, int mode) {
-  static const u8 round[] = {0x9e, 0x9d, 0x9b, 0x9c};
-  fpush(c, s, 0, dbl); if(!dbl) op(c, 0xbb); ltee(c, L_FA); op(c, round[mode]); lset(c, L_FR);
-  lget(c, L_FR); lget(c, L_FA); op(c, 0x62); ci32(c, c->inexact); op(c, 0x6c); ci32(c, c->weird);
-  double lim = wide ? 0x1p63 : 0x1p31; lget(c, L_FR); cf64(c, -lim); op(c, 0x66); lget(c, L_FR); cf64(c, lim); op(c, 0x63); op(c, 0x71); op(c, 0x1b); op(c, 0xad); lset(c, regLocal(SLJIT_R3));
-  lget(c, L_FR); op(c, 0xfc); op(c, wide ? 6 : 2); if(!wide) op(c, 0xad); lset(c, regLocal(d));
-}
-void sljit_emit_fop1(C* c, s32 o, s32 d, sljit_sw dw, s32 s, sljit_sw sw) {
-  bool dbl = !(o & SLJIT_32); int k = o & 0xff;
-  if(k == SLJIT_CMP_F64) { fcompare(c, dbl, d, dw, s, sw); int t = o >> 10; if(t) (void)t; return; }
-  if(k == SLJIT_CONV_SW_FROM_F64 || k == SLJIT_CONV_S32_FROM_F64) {
-    if(c->weird) { webjit_fcvt(c, d, s, dbl, k == SLJIT_CONV_SW_FROM_F64, 1); return; }
-    bool w = k == SLJIT_CONV_SW_FROM_F64; u32 at = before(c, d, dw); fpush(c, s, sw, dbl); op(c, 0xfc); op(c, (w ? 4 : 0) + (dbl ? 2 : 0)); after(c, d, at, w, w ? 64 : 32); return;
-  }
-  u32 at = before(c, d, dw);
-  switch(k) {
-  case SLJIT_NEG_F64: fpush(c, s, sw, dbl); op(c, dbl ? 0x9a : 0x8c); break;
-  case SLJIT_ABS_F64: fpush(c, s, sw, dbl); op(c, dbl ? 0x99 : 0x8b); break;
-  case SLJIT_FSQRT_F64: fpush(c, s, sw, dbl); op(c, dbl ? 0x9f : 0x91); break;
-  case SLJIT_CONV_F64_FROM_F32: fpush(c, s, sw, !dbl); op(c, dbl ? 0xbb : 0xb6); break;
-  case SLJIT_CONV_F64_FROM_SW: push64(c, s, sw); op(c, dbl ? 0xb9 : 0xb4); break;
-  case SLJIT_CONV_F64_FROM_S32: push32(c, s, sw); op(c, dbl ? 0xb7 : 0xb2); break;
-  default: assert(!"fop1");
-  }
-  if(c->weird) { // the source is needed again to judge the result
-    if(k == SLJIT_CONV_F64_FROM_SW || k == SLJIT_CONV_F64_FROM_S32) {
-      if(!dbl) op(c, 0xbb); lset(c, L_FR); lget(c, L_FR); if(!dbl) op(c, 0xb6); fstore(c, d, at, dbl);
-      lget(c, L_FR); op(c, 0xfc); op(c, 6); push(c, s, sw, true, k == SLJIT_CONV_F64_FROM_SW ? 64 : 32, true); op(c, 0x52); onlyInexact(c); return;
-    }
-    if(k == SLJIT_CONV_F64_FROM_F32 || k == SLJIT_FSQRT_F64) {
-      bool from = k == SLJIT_CONV_F64_FROM_F32 ? !dbl : dbl;
-      if(!dbl) op(c, 0xbb); lset(c, L_FR); fpush(c, s, sw, from); if(!from) op(c, 0xbb); lset(c, L_FA);
-      lget(c, L_FR); if(!dbl) op(c, 0xb6); fstore(c, d, at, dbl);
-      if(k == SLJIT_CONV_F64_FROM_F32) { if(dbl) { noStatus(c); return; } lget(c, L_FR); lget(c, L_FA); op(c, 0x62); }
-      else if(!dbl) { lget(c, L_FR); lget(c, L_FR); op(c, 0xa2); lget(c, L_FA); op(c, 0x62); }
-      else { lget(c, L_FR); lget(c, L_FR); lget(c, L_FA); ci32(c, (u32)(uintptr_t)webjit_inexact); op(c, 0x11); leb(c->code, typeId("iddd")); op(c, 0); }
-      status(c, dbl); return;
-    }
-    fstore(c, d, at, dbl); noStatus(c); return;
-  }
-  fstore(c, d, at, dbl);
-}
-void sljit_emit_fop2(C* c, s32 o, s32 d, sljit_sw dw, s32 a, sljit_sw aw, s32 b, sljit_sw bw) {
-  bool dbl = !(o & SLJIT_32);
-  if(c->weird) {
-    int k = o & 0xff; fcompare(c, dbl, a, aw, b, bw);   // operands as f64 in FA, FB
-    fpush(c, a, aw, dbl); fpush(c, b, bw, dbl); op(c, (dbl ? 0xa0 : 0x92) + k - SLJIT_ADD_F64); fstore(c, d, 0, dbl);
-    fpush(c, d, 0, dbl); if(!dbl) op(c, 0xbb); lset(c, L_FR);
-    if(k == SLJIT_ADD_F64 || k == SLJIT_SUB_F64) { // S = A+B in double: exact exactly when S-A == B and S-B == A
-      if(k == SLJIT_SUB_F64) { lget(c, L_FB); op(c, 0x9a); lset(c, L_FB); }
-      if(!dbl) { lget(c, L_FA); lget(c, L_FB); op(c, 0xa0); lset(c, L_FS); } int S = dbl ? L_FR : L_FS;
-      lget(c, S); lget(c, L_FA); op(c, 0xa1); lget(c, L_FB); op(c, 0x62); lget(c, S); lget(c, L_FB); op(c, 0xa1); lget(c, L_FA); op(c, 0x62); op(c, 0x72);
-      if(!dbl) { lget(c, L_FS); lget(c, L_FR); op(c, 0x62); op(c, 0x72); }
-    } else if(!dbl) { bool m = k == SLJIT_MUL_F64; lget(c, m ? L_FA : L_FR); lget(c, L_FB); op(c, 0xa2); lget(c, m ? L_FR : L_FA); op(c, 0x62); }
-    else { bool m = k == SLJIT_MUL_F64; lget(c, m ? L_FA : L_FR); lget(c, L_FB); lget(c, m ? L_FR : L_FA); ci32(c, (u32)(uintptr_t)webjit_inexact); op(c, 0x11); leb(c->code, typeId("iddd")); op(c, 0); }
-    status(c, dbl); return;
-  }
-  u32 at = before(c, d, dw); fpush(c, a, aw, dbl); fpush(c, b, bw, dbl); op(c, (dbl ? 0xa0 : 0x92) + (o & 0xff) - SLJIT_ADD_F64); fstore(c, d, at, dbl);
-}
 void sljit_emit_simd_mov(C* c, s32 type, s32, s32 m, sljit_sw mw) {
   u32 at = address(c, m, mw); if(type & SLJIT_SIMD_STORE) lget(c, L_V);
   op(c, 0xfd); leb(c->code, type & SLJIT_SIMD_STORE ? 11 : 0); memarg(c, at); if(!(type & SLJIT_SIMD_STORE)) lset(c, L_V);
@@ -323,13 +207,6 @@ void sljit_emit_icall(C* c, s32, s32, s32, sljit_sw f) {
   if(s[0] == 'l') lset(c, regLocal(SLJIT_R0)); else if(s[0] != 'v') { op(c, s[0] == 'i' ? 0xac : 0xad); lset(c, regLocal(SLJIT_R0)); }
 }
 
-static bool productDiffers(double a, double b, double r) {
-  auto split = [](double v, u64& m, int& e) { u64 x; memcpy(&x, &v, 8); e = x >> 52 & 2047; m = x & ((1ull << 52) - 1); if(e) m |= 1ull << 52; else e = 1; e -= 1075; };
-  if(a == 0 || b == 0 || r == 0) return !((a == 0 || b == 0) && r == 0);
-  u64 x, y, z; int i, j, k; split(a, x, i); split(b, y, j); split(r, z, k);
-  unsigned __int128 p = (unsigned __int128)x * y; int s = k - i - j;
-  if(s < 0 || s > 74) return true; return p != (unsigned __int128)z << s;
-}
 // ---- structuring: turn the linear code with labels into nested blocks ----
 EM_JS(u32, webjit_instantiate, (const u8* p, u32 n, u32 reuse), {
   const m = new WebAssembly.Module(HEAPU8.subarray(p, p + n));
@@ -337,18 +214,17 @@ EM_JS(u32, webjit_instantiate, (const u8* p, u32 n, u32 reuse), {
   if(!reuse) { reuse = wasmTable.length; wasmTable.grow(1); }
   wasmTable.set(reuse, f); return reuse;
 });
-static std::vector<u32> live[2], spare, generation;
+static std::vector<u32> live, spare, generation;
 u32 webjit_modules = 0, webjit_bytes = 0, webjit_merges = 0;
 // Function bodies that still sit in a module of their own, waiting to be merged.
 struct Single { u32 slot, generation; std::vector<u8> body; }; static std::vector<Single> singles, merging;
 static u32& generationOf(u32 slot) { if(generation.size() <= slot) generation.resize(slot + 256); return generation[slot]; }
-void webjit_reset(int owner) { auto& l = live[owner]; for(u32 slot : l) generationOf(slot)++; spare.insert(spare.end(), l.begin(), l.end()); l.clear(); }
-u32 webjit_live(int owner) { return live[owner].size(); }
+void webjit_reset() { auto& l = live; for(u32 slot : l) generationOf(slot)++; spare.insert(spare.end(), l.begin(), l.end()); l.clear(); }
 
 static std::vector<u8> webjit_module(const std::vector<const std::vector<u8>*>& bodies) {
   std::vector<u8> m = {0, 0x61, 0x73, 0x6d, 1, 0, 0, 0}, s;
   auto section = [&](u8 id) { m.push_back(id); leb(m, s.size()); m.insert(m.end(), s.begin(), s.end()); s.clear(); };
-  auto vt = [](char t) -> u8 { return t == 'l' ? I64 : t == 'f' ? F32 : t == 'd' ? F64 : I32; };
+  auto vt = [](char t) -> u8 { return t == 'l' ? I64 : I32; };
   leb(s, types.size()); for(auto& t : types) { s.push_back(0x60); leb(s, t.size() - 1); for(size_t n = 1; n < t.size(); n++) s.push_back(vt(t[n])); if(t[0] == 'v') s.push_back(0); else { s.push_back(1); s.push_back(vt(t[0])); } } section(1);
   s = {2, 1, 'e', 1, 'm', 2, 0, 1, 1, 'e', 1, 't', 1, 0x70, 0, 1}; section(2);
   leb(s, bodies.size()); for(size_t n = 0; n < bodies.size(); n++) s.push_back(0); section(3);
@@ -491,11 +367,11 @@ u32 webjit_finish(C* c) {
   init(); cut(c);
   static std::vector<u8> buffer;                           // large enough for whatever the layout adds to the code
   size_t most = c->code.size() + (c->items.size() + c->labels) * 16 + 64; if(buffer.size() < most) buffer.resize(most * 2);
-  static const u8 locals[] = {5, 5, I32, 24, I64, 4, F64, 1, V128, 0, I32}; memcpy(buffer.data(), locals, sizeof locals);
+  static const u8 locals[] = {3, 5, I32, 20, I64, 1, V128}; memcpy(buffer.data(), locals, sizeof locals);
   u8* end = structure(c, buffer.data() + sizeof locals); std::vector<u8> body(buffer.data(), end);
   auto m = webjit_module({&body});
   u32 reuse = 0; if(!spare.empty()) { reuse = spare.back(); spare.pop_back(); }
-  u32 index = webjit_instantiate(m.data(), m.size(), reuse); live[c->owner].push_back(index); webjit_modules++; webjit_bytes += m.size();
+  u32 index = webjit_instantiate(m.data(), m.size(), reuse); live.push_back(index); webjit_modules++; webjit_bytes += m.size();
   static size_t limit = 4096;  //without merging, bodies of blocks that are long gone would pile up
   if(singles.size() >= limit) { std::erase_if(singles, [](auto& f) { return generationOf(f.slot) != f.generation; }); limit = std::max<size_t>(4096, singles.size() * 2); }
   singles.push_back({index, ++generationOf(index), std::move(body)}); return index;

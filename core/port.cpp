@@ -106,6 +106,7 @@ API const char* web_game_id() { static string id; id = document["game/id"].strin
 API int web_load(u32 region, u32 expansion) {
   platform = &web; auto rom = std::move(romBytes); romBytes = {}; if(rom.size() < 0x1000) return 1;
   if(root) { root->unload(); root.reset(); }
+  ares::Nintendo64::cpu.recompiler.forget();
   manifest = Cart::analyze(rom); if(!manifest) return 1;
   document = BML::unserialize(manifest); if(!document) return 2;
   title = {}; for(u32 n = 0x20; n < 0x34; n++) title.append((char)(rom[n] >= 32 && rom[n] < 127 ? rom[n] : ' '));
@@ -163,22 +164,41 @@ extern "C" void rdp_flush_web();
 API void web_flush() { rdp_flush_web(); }  // hands all pending drawing to the GPU
 API u8* web_page_owner() { return ares::Nintendo64::RDRAM::Writable::pageOwner; }
 #endif
-API void web_jit_reset() { using namespace ares::Nintendo64; cpu.recompiler.allocator.release(); cpu.recompiler.reset(); rsp.recompiler.reset(); }
+API void web_jit_reset() { using namespace ares::Nintendo64; cpu.recompiler.forget(); rsp.recompiler.reset(); }
 API void web_idle(bool skip) { ares::Nintendo64::cpu.recompiler.skipIdle = skip; }  // for tests: idle loops are run or skipped
+API void web_threshold(u32 runs) { ares::Nintendo64::cpu.recompiler.threshold = runs; }  // for tests: when a block is translated, 0 for never
+// Translated code from one session to the next. web_code_save() leaves it at web_code_data(). web_code_load() takes it
+// from there and leaves a module; the page has it compiled and reports each function with web_code_ready().
+static std::vector<u8> codeBuffer; namespace ares::Nintendo64 { auto translateHelper(u32 n) -> u32; }
+API u8* web_code_data(u32 size) { if(size) codeBuffer.resize(size); return codeBuffer.data(); }
+API u32 web_code_save(u32 limit) { codeBuffer = ares::Nintendo64::cpu.recompiler.save(limit); return codeBuffer.size(); }
+API u32 web_code_load() { codeBuffer = ares::Nintendo64::cpu.recompiler.load(codeBuffer.data(), codeBuffer.size()); return codeBuffer.size(); }
+API u32 web_code_count() { return ares::Nintendo64::cpu.recompiler.arriving.size(); }
+API bool web_code_ready(u32 number, u32 slot) { return ares::Nintendo64::cpu.recompiler.ready(number, slot); }
+API void web_code_done() { ares::Nintendo64::cpu.recompiler.arrived(); codeBuffer = {}; }
+API void web_code_free() { codeBuffer = {}; }
+API u32 web_code_helper(u32 n) { return ares::Nintendo64::translateHelper(n); }
+API bool web_code_unsaved() { return ares::Nintendo64::cpu.recompiler.unsaved; }
+API void web_code_limit(u32 bytes, u32 instructions) { auto& r = ares::Nintendo64::cpu.recompiler; r.codeLimit = bytes; r.opLimit = instructions; }  // for tests
+API void web_batch(u32 windows, u32 patience) { ares::Nintendo64::cpu.recompiler.batch = windows; ares::Nintendo64::cpu.recompiler.patience = patience; }  // for tests
 API void web_recompiler(bool on) { option("Recompiler", on ? "true" : "false"); }
 namespace ares::Nintendo64 { extern s64 webClock; }
 API void web_clock(double seconds) { webClock = seconds; }  // local time, set by the page
-API void web_run() { root->run(); }
-extern u32 webjit_modules, webjit_bytes, webjit_merges; extern uint32_t webjit_live(int); u32 webCount[3];
+API void web_run() { root->run(); ares::Nintendo64::cpu.recompiler.endField(); }
+namespace ares::Nintendo64 { extern u32 translated[4]; }
+extern u32 webjit_modules, webjit_bytes, webjit_merges; u32 webCount[3];
 // What the core has done since it was started, for the page's report and for the tests. All of it wraps around.
+
 API u32 web_stat(u32 n) {
   switch(n) {
-  case 0: return webjit_modules;                    // blocks translated
-  case 1: return webjit_bytes;                      // bytes of WebAssembly made from them
+  case 0: return webjit_modules + ares::Nintendo64::translated[0];                    // blocks translated
+  case 1: return webjit_bytes + ares::Nintendo64::translated[1];                      // bytes of WebAssembly made from them
   case 2: return webjit_merges;
-  case 3: return webjit_live(0) + webjit_live(1);   // blocks in use now
+  case 3: return ares::Nintendo64::cpu.recompiler.codeBytes;  // bytes of the CPU's code that are kept
   case 4: return webCount[0];                       // times the CPU handed back control
   case 5: return webCount[1];                       // changes of the RSP's program memory
+  case 11: return ares::Nintendo64::cpu.recompiler.opCount;   // instructions of the console's in all known windows
+  case 7: case 8: case 9: case 10: return ares::Nintendo64::translated[n - 7];  // of the CPU alone: blocks, bytes, modules, instructions
   case 6: return webCount[2];                       // RSP blocks looked up the slow way
   }
   return 0;

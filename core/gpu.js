@@ -753,6 +753,37 @@ async function startCore(factory, options, gpu) {
       merging = false;
     }
   };
+  // Translated code from one session to the next. What one build of the core made fits no other.
+  core.keepCode = (limit = 8 << 20) => {
+    const n = core._web_code_save(limit),
+      p = core._web_code_data(0) >>> 0,
+      bytes = core.HEAPU8.slice(p, p + n);
+    core._web_code_free();
+    return bytes;
+  };
+  // Has kept code compiled in the background and puts it in place. Returns how many functions there were.
+  core.useCode = async (bytes, lock = work => work()) => {
+    const module = await lock(() => {
+      core.HEAPU8.set(bytes, core._web_code_data(bytes.length) >>> 0);
+      const n = core._web_code_load(),
+        p = core._web_code_data(0) >>> 0;
+      return n ? core.HEAPU8.slice(p, p + n) : null;
+    });
+    if (!module) return 0;
+    const own = { m: core.memory };
+    for (let i = 0, f; (f = core._web_code_helper(i)); i++) own[i] = core.wasmTable.get(f);
+    const made = await WebAssembly.instantiate(module, { e: own }).catch(error => console.warn('kept code', error));
+    return lock(() => {
+      const count = made ? core._web_code_count() : 0;
+      for (let i = 0; i < count; i++) {
+        const slot = core.wasmTable.grow(1);
+        core.wasmTable.set(slot, made.instance.exports[i]);
+        core._web_code_ready(i, slot);
+      }
+      core._web_code_done();
+      return count;
+    });
+  };
   return core;
 }
 if (typeof module != 'undefined') module.exports = { N64GPU, startCore };

@@ -1,12 +1,12 @@
 {
-  "blocks": 0.114,
-  "bytes": 1778.464,
-  "stops": 673.706,
+  "blocks": 0.612,
+  "bytes": 145.458,
+  "stops": 732.019,
   "programs": 0,
   "lookups": 0,
-  "passes": 2.906,
-  "submits": 1.745,
-  "sent": 136907.04,
-  "copies": 1093.867,
+  "passes": 2.893,
+  "submits": 1.748,
+  "sent": 136795.609,
+  "copies": 1094.684,
   "waits": 0.013
 }

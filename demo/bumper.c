@@ -28,7 +28,7 @@ static void modes(u32 hi, u32 lo) { cmd(0xe7000000 & 0x3fffffff, 0); cmd(0x2f000
 #define FILL_CYCLE (3u << 20)
 static void color(int op, u32 c) { cmd((u32)op << 24, c); }
 typedef struct { f32 x, y, z, w, s, t, r, g, b; } P;
-static s32 fix(f32 v) { return (s32)(v * 65536.0f); }
+static s32 fix(f32 v) { return (s32)(clampf(v, -32767, 32767) * 65536.0f); } // the console stops at a number that doesn't fit
 static void put4(const f32 *v, const f32 *v2) { // integer halves of two groups of four, then their fractions
   s32 a[8]; for (int i = 0; i < 4; i++) a[i] = fix(v[i]), a[4 + i] = fix(v2[i]);
   u32 *o = (u32 *)dl; for (int g = 0; g < 2; g++) { s32 *q = a + g * 4; o[g * 2] = (q[0] & 0xffff0000) | (u32)q[1] >> 16; o[g * 2 + 1] = (q[2] & 0xffff0000) | (u32)q[3] >> 16; o[4 + g * 2] = q[0] << 16 | (q[1] & 0xffff); o[5 + g * 2] = q[2] << 16 | (q[3] & 0xffff); } dl += 4;

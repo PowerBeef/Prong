@@ -15,7 +15,7 @@ index 1d82199..e395fa5 100644
  
    namespace Constants {
 diff --git a/ares/ares/memory/fixed-allocator.cpp b/ares/ares/memory/fixed-allocator.cpp
-index 5d81810..69696de 100644
+index 5d81810..bf1cd05 100644
 --- a/ares/ares/memory/fixed-allocator.cpp
 +++ b/ares/ares/memory/fixed-allocator.cpp
 @@ -6,7 +6,11 @@
@@ -23,7 +23,7 @@ index 5d81810..69696de 100644
  namespace ares::Memory {
  
 +#if defined(__EMSCRIPTEN__)
-+constexpr u32 fixedBufferSize = 24_MiB;  //only block descriptors live here
++constexpr u32 fixedBufferSize = 2_MiB;  //only descriptors of RSP blocks live here
 +#else
  constexpr u32 fixedBufferSize = 64_MiB;
 +#endif
@@ -146,28 +146,58 @@ index 5a4f9e8..8a96cdd 100644
    VFS::Pak pak;
    b1 pakDetectLatched;
 diff --git a/ares/n64/cpu/cpu.cpp b/ares/n64/cpu/cpu.cpp
-index 41964d4..2bc6815 100644
+index 41964d4..c905c2b 100644
 --- a/ares/n64/cpu/cpu.cpp
 +++ b/ares/n64/cpu/cpu.cpp
-@@ -80,7 +80,16 @@ auto CPU::flushCount() -> void {
-   stepCount(clocks);
- }
+@@ -1,9 +1,23 @@
+ #include <n64/n64.hpp>
++#if defined(ARCHITECTURE_WASM)
++#include <emscripten.h>
++#include <unordered_map>
++#include <unordered_set>
++#endif
+ #include <nall/gdb/server.hpp>
  
--auto CPU::synchronize() -> void {
+ namespace ares::Nintendo64 {
+ 
+ CPU cpu;
 +#if defined(BLOCK_TRACE)
 +u32 blockTrace[1 << 22][4]; u32 blockTraceLength = 0;
 +static auto note(u32 kind, u32 pc, s64 clock, u32 extra) -> void { if(blockTraceLength < 1 << 22) { auto& e = blockTrace[blockTraceLength++]; e[0] = kind; e[1] = pc; e[2] = clock; e[3] = extra; } }
 +extern "C" __attribute__((used, visibility("default"), export_name("web_block_trace"))) u32 web_block_trace(u32 what) { if(what == 0) blockTraceLength = 0; return what == 1 ? (u32)(uintptr_t)blockTrace : blockTraceLength; }
 +#define NOTE(...) note(__VA_ARGS__)
++extern "C" __attribute__((used, visibility("default"), export_name("web_trace_steps"))) void web_trace_steps(bool on) { cpu.recompiler.callInstructionPrologue = on; }
 +#else
 +#define NOTE(...)
 +#endif
+ #include "context.cpp"
+ #include "dcache.cpp"
+ #include "tlb.cpp"
+@@ -16,9 +30,13 @@ CPU cpu;
+ #include "interpreter-scc.cpp"
+ #include "interpreter-fpu.cpp"
+ #include "interpreter-cop2.cpp"
++#if defined(ARCHITECTURE_WASM)
++#include <translate.cpp>
++#else
+ #include "recompiler.cpp"
+ #include "recompiler-fpu.cpp"
+ #include "recompiler-ipu.cpp"
++#endif
+ #include "debugger.cpp"
+ #include "serialization.cpp"
+ #include "disassembler.cpp"
+@@ -80,7 +98,8 @@ auto CPU::flushCount() -> void {
+   stepCount(clocks);
+ }
+ 
+-auto CPU::synchronize() -> void {
 +
 +PROFILE_NOINLINE auto CPU::synchronize() -> void {
    auto clocks = Thread::clock;
    auto counted = countClock;
    Thread::clock = 0;
-@@ -133,7 +142,7 @@ auto CPU::interruptPoll() -> void {
+@@ -133,7 +152,7 @@ auto CPU::interruptPoll() -> void {
    }
  }
  
@@ -176,7 +206,7 @@ index 41964d4..2bc6815 100644
    if(auto interrupts = scc.cause.interruptPending & scc.status.interruptMask) {
      if(scc.status.interruptEnable && !scc.status.exceptionLevel && !scc.status.errorLevel) {
        debugger.interrupt(scc.cause.interruptPending);
-@@ -162,18 +171,39 @@ auto CPU::instruction() -> bool {
+@@ -162,18 +181,34 @@ auto CPU::instruction() -> bool {
      auto block = recompiler.block(ipu.pc, access.paddr);
      if(block) {
        if(Thread::clock >= jitClockTarget) {
@@ -207,11 +237,6 @@ index 41964d4..2bc6815 100644
 +        block = recompiler.block(ipu.pc, access.paddr);
 +        if(!block) break;
 +      }
-+      if(block && block->idle && ipu.pc == access.vaddr && Thread::clock < jitClockTarget && recompiler.skipIdle) {
-+        //back at the start, and nothing but the next event ends this loop: the passes that fit before it change only the clock
-+        s64 passes = (jitClockTarget - Thread::clock + IdlePassClocks - 1) / IdlePassClocks;
-+        Thread::clock += passes * IdlePassClocks;
-+      }
        return Thread::clock >= jitClockTarget;
      }
    }
@@ -220,149 +245,205 @@ index 41964d4..2bc6815 100644
    auto data = fetch(access);
    if (!data) return true;
    pipeline.begin();
-@@ -203,6 +233,12 @@ auto CPU::raiseCoprocessor1Exception() -> void {
-   exception.coprocessor1();
+@@ -185,6 +220,7 @@ auto CPU::instruction() -> bool {
  }
  
-+#if defined(ARCHITECTURE_WASM)
-+static constexpr u32 JitSize = 22_MiB;
-+#else
-+static constexpr u32 JitSize = 63_MiB;
-+#endif
-+
- auto CPU::power(bool reset) -> void {
-   Thread::reset();
+ auto CPU::instructionPrologue(u64 address, u32 instruction) -> void {
++  NOTE(4, address, Thread::clock, instruction);
+   debugger.instruction(address, instruction);
+ }
  
-@@ -228,8 +264,8 @@ auto CPU::power(bool reset) -> void {
+@@ -228,8 +264,10 @@ auto CPU::power(bool reset) -> void {
    context.setMode();
  
    if constexpr(Accuracy::CPU::Recompiler) {
--    auto buffer = ares::Memory::FixedAllocator::get().tryAcquire(63_MiB);
--    recompiler.allocator.resize(63_MiB, bump_allocator::executable, buffer);
-+    auto buffer = ares::Memory::FixedAllocator::get().tryAcquire(JitSize);
-+    recompiler.allocator.resize(JitSize, bump_allocator::executable, buffer);
++    #if !defined(ARCHITECTURE_WASM)
+     auto buffer = ares::Memory::FixedAllocator::get().tryAcquire(63_MiB);
+     recompiler.allocator.resize(63_MiB, bump_allocator::executable, buffer);
++    #endif
      recompiler.reset();
    }
  }
 diff --git a/ares/n64/cpu/cpu.hpp b/ares/n64/cpu/cpu.hpp
-index b51000d..e65421a 100644
+index b51000d..cfb571f 100644
 --- a/ares/n64/cpu/cpu.hpp
 +++ b/ares/n64/cpu/cpu.hpp
-@@ -1089,6 +1089,7 @@ struct CPU : Thread {
-       u32 startAddress = 0;
-       u32 endAddress = 0;
-       u8* sectionDirty = nullptr;
-+      bool idle = false;  //starts with a jump to itself: a game that has nothing to do until the next interrupt
-     };
+@@ -1,5 +1,9 @@
+ //NEC VR4300
  
-     struct Section {
-@@ -1103,6 +1104,8 @@ struct CPU : Thread {
-       u64 vaddr = 0;
-       u32 deferredCycles = 0;
-       u32 instructionCycles = 0;
-+      u32 pendingCycles = 0;
-+      u32 flushes = 0;
-       bool jumpEpilog = false;
-       bool icacheMiss = false;
-       bool runtimePc = false;
-@@ -1113,6 +1116,10 @@ struct CPU : Thread {
-     enum class EmitExecuteResult : u8 { Linear, MayBranch, MayFault };
- 
-     auto reset() -> void {
-+      #if defined(ARCHITECTURE_WASM)
-+      webjit_reset(0);
-+      forgetQuickBlocks();
-+      #endif
-       sections.resize(SectionCount);
-       sectionDirty.resize(SectionCount);
-       std::ranges::fill(sections, nullptr);
-@@ -1144,6 +1151,15 @@ struct CPU : Thread {
-       return sectionOffset(address) >> SectionLineShift;
-     }
- 
-+    //Which lines count as code depends on what was compiled so far, so leaving a block because of a write
-+    //must not become a point of synchronization: see CPU::instruction().
-+    auto leaveBlock() -> void {
-+      if(!(self.pipeline.state & Pipeline::EndBlock)) leftEarly = true;
-+      self.pipeline.state |= Pipeline::EndBlock;
-+    }
-+    bool leftEarly = false;
-+    bool skipIdle = true;  //the outcome is the same without it (for tests)
++#if defined(ARCHITECTURE_WASM)
++struct CPU; extern CPU cpu;
++#endif
 +
-     auto invalidate(u32 address) -> void {
-       invalidateSection(address);
-     }
-@@ -1158,7 +1174,7 @@ struct CPU : Thread {
-       // If the code is modifying the current block, we need to end it, as we
-       // have recompiled the previous version of the code.
-       if(activeBlock && activeBlock->sectionDirty == &sectionDirty[index]) {
--        self.pipeline.state |= Pipeline::EndBlock;
-+        leaveBlock();
-       }
-     }
+ struct CPU : Thread {
+   Node::Object node;
  
-@@ -1173,7 +1189,7 @@ struct CPU : Thread {
-       for(u32 sidx = firstSection; sidx <= lastSection; sidx++) {
-         if(sectionDirty[sidx]) {
-           if(activeBlock && activeBlock->sectionDirty == &sectionDirty[sidx]) {
--            self.pipeline.state |= Pipeline::EndBlock;
-+            leaveBlock();
-           }
-           continue;
-         }
-@@ -1187,7 +1203,7 @@ struct CPU : Thread {
-           if(section->lineBlocks[line]) {
-             sectionDirty[sidx] = 1;
-             if(activeBlock && activeBlock->sectionDirty == &sectionDirty[sidx]) {
--              self.pipeline.state |= Pipeline::EndBlock;
-+              leaveBlock();
-             }
-             break;
-           }
-@@ -1195,6 +1211,15 @@ struct CPU : Thread {
-       }
-     }
+@@ -233,7 +237,8 @@ struct CPU : Thread {
+     struct Line;
+     auto line(u64 vaddr) -> Line&;
+     template<u32 Size> auto read(u64 vaddr, u32 paddr) -> u64;
+-    template<u32 Size> auto write(u64 vaddr, u32 paddr, u64 data) -> void;
++    template<u32 Size> auto write(u64 vaddr, u32 paddr, u64 data) -> void { modify<Size>(vaddr, paddr, ~0ull, data); }
++    template<u32 Size> auto modify(u64 vaddr, u32 paddr, u64 mask, u64 data) -> void;
+     auto power(bool reset) -> void;
  
-+    auto currentStateKey() -> u64;
+     template<u32 Size> auto readDebug(u64 vaddr, u32 paddr) -> u64;
+@@ -245,6 +250,9 @@ struct CPU : Thread {
+       auto setValid(bool on) -> void {
+         if(on) tagKey |= 1u;
+         else tagKey &= ~1u;
++        #if defined(ARCHITECTURE_WASM)
++        key = on && tagKey < 0x2000'0000 ? 0xffff'ffff'8000'0000ull | tagKey & ~0xfffu : NoKey;
++        #endif
+       }
+ 
+       auto hit(u32 paddr) const -> bool;
+@@ -253,6 +261,18 @@ struct CPU : Thread {
+       template<u32 Size> auto read(u32 paddr) const -> u64;
+       template<u32 Size> auto write(u32 paddr, u64 data) -> void;
+ 
++      #if defined(ARCHITECTURE_WASM)
++      //what translated code compares an address with: one comparison tells that it is aligned, in cached memory, and in this line
++      u64  key = NoKey;
++      u32  tagKey;
++      u16  dirty;
++      u16  index;
++      static constexpr u64 NoKey = 0x800;
++      static inline u64 fillPc, dirtyPc;  //only for messages to developers
++      auto data() const -> u32* { return cpu.dcache.words[this - cpu.dcache.lines]; }
++    } lines[512];
++    u32 words[512][4];
++      #else
+       u32  tagKey;
+       u16  dirty;
+       u16  index;
+@@ -264,6 +284,7 @@ struct CPU : Thread {
+         u32 words[4];
+       };
+     } lines[512];
++      #endif
+   } dcache{*this};
+ 
+   //tlb.cpp: Translation Lookaside Buffer
+@@ -371,6 +392,7 @@ struct CPU : Thread {
+   auto emuxException(u8 kind) -> void;
+ 
+   template <u32 Size> auto readDebug(u64 vaddr) -> u64;
++  auto writePartial(u64 vaddr, u32 size, u64 mask, u64 data) -> bool;
+   template <u32 Size> auto writeDebug(u64 vaddr, u64 data) -> bool;
+ 
+   //serialization.cpp
+@@ -452,6 +474,12 @@ struct CPU : Thread {
+     r64 lo;
+     r64 hi;
+     u64 pc;  //program counter
 +    #if defined(ARCHITECTURE_WASM)
-+    struct QuickBlock { u64 vaddr = 1; u64 stateKey = 0; u32 address = 0; Block* block = nullptr; u8* sectionDirty = nullptr; } quickBlocks[4096];
-+    auto forgetQuickBlocks() -> void { for(auto& quick : quickBlocks) quick.vaddr = 1; }
-+    auto blockSlow(u64 vaddr, u32 address) -> Block*;
++    //for translated code, close to the registers
++    u64 target;  //of a jump to a register, while its delay slot runs
++    s32 budget;  //clocks left until jitClockTarget
++    u32 taken;   //whether the branch before a float instruction in its delay slot is taken
 +    #endif
-+    u64 keyInputs[6] = {};
-+    u64 keyValue = 0;
-+    u32 keyOther = ~0u;
-     auto computeStateKey() const -> u64;
-     auto reservedInstruction64() const -> bool;
-     auto updateStackPointerStateKey(s16 offset) -> void;
-@@ -1204,7 +1229,7 @@ struct CPU : Thread {
-     auto flushDeferredCycles() -> void;
-     auto setupPipeline() -> void;
-     auto setupCallf() -> void;
--    auto emitCpuStep(u32 clocks) -> void;
-+    auto emitCpuStep(s32 clocks) -> void;
-     auto deferSlowPath(sljit_jump* enter, u32 instruction) -> void;
-     auto deferSlowPath(std::initializer_list<sljit_jump*> enters, u32 instruction) -> void;
-     auto deferSlowPathCacheMiss(sljit_jump* enter, u32 paddr) -> void;
-@@ -1241,15 +1266,18 @@ struct CPU : Thread {
-     StateKey emitStateKey = 0;
-     u64 emitVaddr = 0;
-     u32 emitDeferredCycles = 0;
-+    u32 emitFlushes = 0;
-     u32 emitFpuFastMxcsr = 0;
-     u32 emitFpuSaveMxcsr = 0;
-     Block* activeBlock = nullptr;
-     bump_allocator allocator;
-     std::vector<u32> emitAliasAddresses;
-+    std::vector<u32> emitIdleAddresses;
-     std::vector<SlowPath> slowPaths;
+   } ipu;
+ 
+   //algorithms.cpp
+@@ -972,6 +1000,9 @@ struct CPU : Thread {
+   auto COP3() -> void;
+   auto INVALID() -> void;
+ 
++  #if defined(ARCHITECTURE_WASM)
++  #include <translate.hpp>
++  #else
+   //recompiler.cpp, recompiler-fpu.cpp, recompiler-ipu.cpp
+   struct Recompiler : recompiler::generic {
+     CPU& self;
+@@ -1250,6 +1281,7 @@ struct CPU : Thread {
      std::vector<Section*> sections;
      std::vector<u8> sectionDirty;
    } recompiler{*this};
-+  static constexpr u32 IdlePassClocks = (64 + 1) * 2;  //of a jump to itself and the empty delay slot
++  #endif
    s64 jitClockTarget = 0;
    s64 countClock = 0;
  
+diff --git a/ares/n64/cpu/dcache.cpp b/ares/n64/cpu/dcache.cpp
+index 4de28e0..4161eba 100644
+--- a/ares/n64/cpu/dcache.cpp
++++ b/ares/n64/cpu/dcache.cpp
+@@ -1,3 +1,10 @@
++#if defined(ARCHITECTURE_WASM)
++
++#define words  data()
++#define halfs  ((u16*)data())
++#define bytes  ((u8*)data())
++#endif
++
+ auto CPU::DataCache::Line::hit(u32 paddr) const -> bool {
+   const u32 t = paddr & ~0x0000'0fffu;
+   return valid() && (tagKey & ~1u) == t;
+@@ -35,16 +42,20 @@ auto CPU::DataCache::Line::read(u32 paddr) const -> u64 {
+ }
+ 
+ template<u32 Size>
+-auto CPU::DataCache::Line::write(u32 paddr, u64 data) -> void {
+-  if constexpr(Size == Byte) { bytes[paddr >> 0 & 15 ^ 3] = data; }
+-  if constexpr(Size == Half) { halfs[paddr >> 1 &  7 ^ 1] = data; }
+-  if constexpr(Size == Word) { words[paddr >> 2 &  3 ^ 0] = data; }
++auto CPU::DataCache::Line::write(u32 paddr, u64 value) -> void {
++  if constexpr(Size == Byte) { bytes[paddr >> 0 & 15 ^ 3] = value; }
++  if constexpr(Size == Half) { halfs[paddr >> 1 &  7 ^ 1] = value; }
++  if constexpr(Size == Word) { words[paddr >> 2 &  3 ^ 0] = value; }
+   if constexpr(Size == Dual) {
+-    words[paddr >> 2 & 2 | 0] = data >> 32;
+-    words[paddr >> 2 & 2 | 1] = data >>  0;
++    words[paddr >> 2 & 2 | 0] = value >> 32;
++    words[paddr >> 2 & 2 | 1] = value >>  0;
+   }
++  #if defined(ARCHITECTURE_WASM)
++  dirty = 1;
++  #else
+   dirty |= ((1 << Size) - 1) << (paddr & 0xF);
+   dirtyPc = cpu.ipu.pc;
++  #endif
+ }
+ 
+ template<u32 Size>
+@@ -77,7 +88,7 @@ auto CPU::DataCache::readDebug(u64 vaddr, u32 paddr) -> u64 {
+ }
+ 
+ template<u32 Size>
+-auto CPU::DataCache::write(u64 vaddr, u32 paddr, u64 data) -> void {
++auto CPU::DataCache::modify(u64 vaddr, u32 paddr, u64 mask, u64 data) -> void {
+   auto& line = this->line(vaddr);
+   if(!line.hit(paddr)) {
+     if(line.valid() && line.dirty) {
+@@ -90,6 +101,7 @@ auto CPU::DataCache::write(u64 vaddr, u32 paddr, u64 data) -> void {
+     cpu.step(1 * 2);
+     self.profile.dcacheHits++;
+   }
++  if(mask != ~0ull) data = line.read<Size>(paddr) & ~mask | data & mask;
+   line.write<Size>(paddr, data);
+ }
+ 
+@@ -109,12 +121,19 @@ auto CPU::DataCache::power(bool reset) -> void {
+   u32 index = 0;
+   for(auto& line : lines) {
+     line.tagKey = 0;
++    line.setValid(false);
+     line.dirty  = 0;
+     line.index  = index++ << 4 & 0xff0;
+-    for(auto& word : line.words) word = 0;
++    for(u32 n : range(4)) line.words[n] = 0;
+   }
+ }
+ 
+ template auto CPU::DataCache::Line::write<Byte>(u32 paddr, u64 data) -> void;
+ template auto CPU::DataCache::writeDebug<Byte>(u64 vaddr, u32 paddr, u64 data) -> void;
+ template auto CPU::DataCache::readDebug<Byte>(u64 vaddr, u32 paddr) -> u64;
++
++#if defined(ARCHITECTURE_WASM)
++#undef words
++#undef halfs
++#undef bytes
++#endif
 diff --git a/ares/n64/cpu/interpreter-fpu.cpp b/ares/n64/cpu/interpreter-fpu.cpp
 index a4e23e4..27c924f 100644
 --- a/ares/n64/cpu/interpreter-fpu.cpp
@@ -799,384 +880,111 @@ index a4e23e4..27c924f 100644
    if((f64)ffd != ffs && fpeInexact()) return exception.floatingPoint();
    FD(s32) = ffd;
    step((5 - 1) * 2);
-diff --git a/ares/n64/cpu/recompiler-fpu.cpp b/ares/n64/cpu/recompiler-fpu.cpp
-index c2ed02c..b13fdc1 100644
---- a/ares/n64/cpu/recompiler-fpu.cpp
-+++ b/ares/n64/cpu/recompiler-fpu.cpp
-@@ -93,7 +93,7 @@ auto CPU::Recompiler::emitFPU(u32 instruction, EmitPcMode pcMode) -> EmitExecute
-       sljit_emit_op1(compiler, SLJIT_MOV_U8, SLJIT_MEM1(sreg(0).fst), offset, SLJIT_IMM, 0);
-     }
-   };
--#if defined(ARCHITECTURE_ARM64) || defined(ARCHITECTURE_AMD64)
-+#if defined(ARCHITECTURE_ARM64) || defined(ARCHITECTURE_AMD64) || defined(ARCHITECTURE_WASM)
- #if defined(ARCHITECTURE_ARM64)
-   auto arm64RoundModeBits = [&]() -> u32 {
-     switch(emitStateKey.fpuRoundMode()) {
-@@ -231,8 +231,12 @@ auto CPU::Recompiler::emitFPU(u32 instruction, EmitPcMode pcMode) -> EmitExecute
-     u32 passthroughMask,                // Bitmask of host FPU flags that can be safely masked to VR4300 FPU flags
-     auto&& emitHostOpcode               // Function pointer to emit the host FPU opcode
-   ) -> EmitExecuteResult {
--#if !defined(ARCHITECTURE_ARM64) && !defined(ARCHITECTURE_AMD64)
-+#if !defined(ARCHITECTURE_ARM64) && !defined(ARCHITECTURE_AMD64) && !defined(ARCHITECTURE_WASM)
-     return callSlowPath();
-+#endif
-+#if defined(ARCHITECTURE_WASM)
-+    //WebAssembly only rounds to nearest: the interpreter handles the directed modes
-+    if(emitStateKey.fpuRoundMode() != 0) return callSlowPath();
- #endif
-     if(emitSlowPathSection || !emitStateKey.coprocessor1Enabled()) {
-       return callSlowPath();
-@@ -406,6 +410,21 @@ auto CPU::Recompiler::emitFPU(u32 instruction, EmitPcMode pcMode) -> EmitExecute
-     amd64Stmxcsr(RecompilerFpuFastMxcsrOffset);
-     amd64Ldmxcsr(RecompilerFpuSaveMxcsrOffset);
-     mov32(reg(3), mem(sreg(0), RecompilerFpuFastMxcsrOffset));
-+#elif defined(ARCHITECTURE_WASM)
-+    // EMIT: execute the opcode, and derive the inexact flag into reg(3). Results that are
-+    // subnormal, infinite or NaN raise the denormal bit instead, which forces the slow path.
-+    if(isDouble) {
-+      mov64(freg(0), reg(0));
-+      if(inputCount == 2) mov64(freg(1), reg(1));
-+    } else {
-+      mov32(freg(0), reg(0));
-+      if(inputCount == 2) mov32(freg(1), reg(1));
-+    }
-+    webjit_fpu_flags(compiler, fpuInexactMask, fpuDenormalMask);
-+    emitHostOpcode();
-+    webjit_fpu_flags(compiler, 0, 0);
-+    if(isDouble) mov64(reg(1), freg(0));
-+    else mov32(reg(1), freg(0));
- #endif
+diff --git a/ares/n64/cpu/interpreter-ipu.cpp b/ares/n64/cpu/interpreter-ipu.cpp
+index 938ccbd..5825a0f 100644
+--- a/ares/n64/cpu/interpreter-ipu.cpp
++++ b/ares/n64/cpu/interpreter-ipu.cpp
+@@ -689,6 +689,7 @@ auto CPU::SDL(cr64& rt, cr64& rs, s16 imm) -> void {
+   if(!context.kernelMode() && context.bits == 32) return exception.reservedInstruction();
+   u64 vaddr = rs.u64 + imm;
+   u64 data = rt.u64;
++  if(writePartial(vaddr, 8, ~0ull >> (vaddr & 7) * 8, data >> (vaddr & 7) * 8)) return;
  
-     // EMIT: check if any FPU flags were signaled for which we must fallback
-@@ -456,6 +475,8 @@ auto CPU::Recompiler::emitFPU(u32 instruction, EmitPcMode pcMode) -> EmitExecute
-     mov32(mem(sreg(0), RecompilerFpuFastMxcsrOffset), imm(amd64FpuOpMxcsr(m)));
-     amd64Ldmxcsr(RecompilerFpuFastMxcsrOffset);
-     amd64Cvtss2si32(reg(1), freg(0));
-+#elif defined(ARCHITECTURE_WASM)
-+    webjit_fcvt(compiler, reg(1).fst, freg(0).fst, 0, 0, m);
- #endif
-   };
-   auto emitFpuFixedRmToIntF32S64 = [&](u32 fixedRm) -> void {
-@@ -466,6 +487,8 @@ auto CPU::Recompiler::emitFPU(u32 instruction, EmitPcMode pcMode) -> EmitExecute
-     mov32(mem(sreg(0), RecompilerFpuFastMxcsrOffset), imm(amd64FpuOpMxcsr(m)));
-     amd64Ldmxcsr(RecompilerFpuFastMxcsrOffset);
-     amd64Cvtss2si64(reg(1), freg(0));
-+#elif defined(ARCHITECTURE_WASM)
-+    webjit_fcvt(compiler, reg(1).fst, freg(0).fst, 0, 1, m);
- #endif
-   };
-   auto emitFpuFixedRmToIntF64S32 = [&](u32 fixedRm) -> void {
-@@ -476,6 +499,8 @@ auto CPU::Recompiler::emitFPU(u32 instruction, EmitPcMode pcMode) -> EmitExecute
-     mov32(mem(sreg(0), RecompilerFpuFastMxcsrOffset), imm(amd64FpuOpMxcsr(m)));
-     amd64Ldmxcsr(RecompilerFpuFastMxcsrOffset);
-     amd64Cvtsd2si32(reg(1), freg(0));
-+#elif defined(ARCHITECTURE_WASM)
-+    webjit_fcvt(compiler, reg(1).fst, freg(0).fst, 1, 0, m);
- #endif
-   };
-   auto emitFpuFixedRmToIntF64S64 = [&](u32 fixedRm) -> void {
-@@ -486,6 +511,8 @@ auto CPU::Recompiler::emitFPU(u32 instruction, EmitPcMode pcMode) -> EmitExecute
-     mov32(mem(sreg(0), RecompilerFpuFastMxcsrOffset), imm(amd64FpuOpMxcsr(m)));
-     amd64Ldmxcsr(RecompilerFpuFastMxcsrOffset);
-     amd64Cvtsd2si64(reg(1), freg(0));
-+#elif defined(ARCHITECTURE_WASM)
-+    webjit_fcvt(compiler, reg(1).fst, freg(0).fst, 1, 1, m);
- #endif
-   };
+   if(context.littleEndian())
+   switch(vaddr & 7) {
+@@ -761,6 +762,7 @@ auto CPU::SDR(cr64& rt, cr64& rs, s16 imm) -> void {
+   if(!context.kernelMode() && context.bits == 32) return exception.reservedInstruction();
+   u64 vaddr = rs.u64 + imm;
+   u64 data = rt.u64;
++  if(writePartial(vaddr, 8, ~0ull << (~vaddr & 7) * 8, data << (~vaddr & 7) * 8)) return;
  
-@@ -498,8 +525,11 @@ auto CPU::Recompiler::emitFPU(u32 instruction, EmitPcMode pcMode) -> EmitExecute
-     u32 cycles,
-     auto&& emitHostOpcode
-   ) -> EmitExecuteResult {
--#if !defined(ARCHITECTURE_ARM64) && !defined(ARCHITECTURE_AMD64)
-+#if !defined(ARCHITECTURE_ARM64) && !defined(ARCHITECTURE_AMD64) && !defined(ARCHITECTURE_WASM)
-     return callSlowPath();
-+#endif
-+#if defined(ARCHITECTURE_WASM)
-+    if(emitStateKey.fpuRoundMode() != 0 && (destinationType == FpuConvertF32 || destinationType == FpuConvertF64)) return callSlowPath();
- #endif
-     if(emitSlowPathSection || !emitStateKey.coprocessor1Enabled()) {
-       return callSlowPath();
-@@ -543,7 +573,7 @@ auto CPU::Recompiler::emitFPU(u32 instruction, EmitPcMode pcMode) -> EmitExecute
-     // so there is not need to make an explicit check. The flag is not passhtorugh, so it will
-     // force a fallback to the interpreter, as VR4300 instead always raises an unimplemented exception.
-     const bool checkSubnormal = false;
--  #elif defined(ARCHITECTURE_AMD64)
-+  #elif defined(ARCHITECTURE_AMD64) || defined(ARCHITECTURE_WASM)
-     // On AMD64, input subnormals in conversion opcodes are silently flushed to zero even without
-     // explicitly requesting subnormal flushing (DAZ/FTZ). So we need to make an explicit check
-     // to fallback to the interpreter, as VR4300 instead always raises an unimplemented exception.
-@@ -687,6 +717,18 @@ auto CPU::Recompiler::emitFPU(u32 instruction, EmitPcMode pcMode) -> EmitExecute
-     amd64Stmxcsr(RecompilerFpuFastMxcsrOffset);
-     amd64Ldmxcsr(RecompilerFpuSaveMxcsrOffset);
-     mov32(reg(3), mem(sreg(0), RecompilerFpuFastMxcsrOffset));
-+#elif defined(ARCHITECTURE_WASM)
-+    if(!sourceIsInteger) {
-+      if(sourceIs64Bit) mov64(freg(0), reg(0));
-+      else mov32(freg(0), reg(0));
-+    }
-+    webjit_fpu_flags(compiler, fpuInexactMask, fpuDenormalMask);
-+    emitHostOpcode();
-+    webjit_fpu_flags(compiler, 0, 0);
-+    if(!destinationIsInteger) {
-+      if(destinationIs64Bit) mov64(reg(1), freg(0));
-+      else mov32(reg(1), freg(0));
-+    }
- #endif
+   if(context.littleEndian())
+   switch(vaddr & 7) {
+@@ -889,6 +891,7 @@ auto CPU::SW(cr64& rt, cr64& rs, s16 imm) -> void {
+ auto CPU::SWL(cr64& rt, cr64& rs, s16 imm) -> void {
+   u64 vaddr = rs.u64 + imm;
+   u32 data = rt.u32;
++  if(writePartial(vaddr, 4, ~0u >> (vaddr & 3) * 8, data >> (vaddr & 3) * 8)) return;
  
-     // EMIT: if any flag in the fallback mask is set, we need to fallback to the interpreter.
-@@ -730,7 +772,7 @@ auto CPU::Recompiler::emitFPU(u32 instruction, EmitPcMode pcMode) -> EmitExecute
-     u32 nanInvalidPolicy,
-     u32 compareKind
-   ) -> EmitExecuteResult {
--#if !defined(ARCHITECTURE_ARM64) && !defined(ARCHITECTURE_AMD64)
-+#if !defined(ARCHITECTURE_ARM64) && !defined(ARCHITECTURE_AMD64) && !defined(ARCHITECTURE_WASM)
-     return callSlowPath();
- #endif
-     if(emitSlowPathSection || !emitStateKey.coprocessor1Enabled()) {
-@@ -1351,6 +1393,8 @@ auto CPU::Recompiler::emitFPU(u32 instruction, EmitPcMode pcMode) -> EmitExecute
-         arm64FcvtS32FromF32(reg(1), freg(0), (u32)emitStateKey.fpuRoundMode() & 3u);
- #elif defined(ARCHITECTURE_AMD64)
-         amd64Cvtss2si32(reg(1), freg(0));
-+#elif defined(ARCHITECTURE_WASM)
-+        webjit_fcvt(compiler, reg(1).fst, freg(0).fst, 0, 0, (u32)emitStateKey.fpuRoundMode() & 3u);
- #endif
-       }
-     );
-@@ -1370,6 +1414,8 @@ auto CPU::Recompiler::emitFPU(u32 instruction, EmitPcMode pcMode) -> EmitExecute
-         arm64FcvtS64FromF32(reg(1), freg(0), (u32)emitStateKey.fpuRoundMode() & 3u);
- #elif defined(ARCHITECTURE_AMD64)
-         amd64Cvtss2si64(reg(1), freg(0));
-+#elif defined(ARCHITECTURE_WASM)
-+        webjit_fcvt(compiler, reg(1).fst, freg(0).fst, 0, 1, (u32)emitStateKey.fpuRoundMode() & 3u);
- #endif
-       }
-     );
-@@ -1874,6 +1920,8 @@ auto CPU::Recompiler::emitFPU(u32 instruction, EmitPcMode pcMode) -> EmitExecute
-         arm64FcvtS32FromF64(reg(1), freg(0), (u32)emitStateKey.fpuRoundMode() & 3u);
- #elif defined(ARCHITECTURE_AMD64)
-         amd64Cvtsd2si32(reg(1), freg(0));
-+#elif defined(ARCHITECTURE_WASM)
-+        webjit_fcvt(compiler, reg(1).fst, freg(0).fst, 1, 0, (u32)emitStateKey.fpuRoundMode() & 3u);
- #endif
-       }
-     );
-@@ -1893,6 +1941,8 @@ auto CPU::Recompiler::emitFPU(u32 instruction, EmitPcMode pcMode) -> EmitExecute
-         arm64FcvtS64FromF64(reg(1), freg(0), (u32)emitStateKey.fpuRoundMode() & 3u);
- #elif defined(ARCHITECTURE_AMD64)
-         amd64Cvtsd2si64(reg(1), freg(0));
-+#elif defined(ARCHITECTURE_WASM)
-+        webjit_fcvt(compiler, reg(1).fst, freg(0).fst, 1, 1, (u32)emitStateKey.fpuRoundMode() & 3u);
- #endif
-       }
-     );
-diff --git a/ares/n64/cpu/recompiler-ipu.cpp b/ares/n64/cpu/recompiler-ipu.cpp
-index a9cac53..567bd64 100644
---- a/ares/n64/cpu/recompiler-ipu.cpp
-+++ b/ares/n64/cpu/recompiler-ipu.cpp
-@@ -2,7 +2,7 @@ auto CPU::Recompiler::emitZeroClear(u32 n) -> void {
-   if(n == 0) mov64(mem(IpuReg(r[0])), imm(0));
- }
+   if(context.littleEndian()) {
+     switch(vaddr & 3) {
+@@ -928,6 +931,7 @@ auto CPU::SWL(cr64& rt, cr64& rs, s16 imm) -> void {
+ auto CPU::SWR(cr64& rt, cr64& rs, s16 imm) -> void {
+   u64 vaddr = rs.u64 + imm;
+   u32 data = rt.u32;
++  if(writePartial(vaddr, 4, ~0u << (~vaddr & 3) * 8, data << (~vaddr & 3) * 8)) return;
  
--auto CPU::Recompiler::emitCpuStep(u32 clocks) -> void {
-+auto CPU::Recompiler::emitCpuStep(s32 clocks) -> void {
-   add64(CpuClockMem, CpuClockMem, imm(clocks));
- }
- 
-@@ -10,6 +10,7 @@ auto CPU::Recompiler::flushDeferredCycles() -> void {
-   if(!emitDeferredCycles) return;
-   emitCpuStep(emitDeferredCycles);
-   emitDeferredCycles = 0;
-+  emitFlushes++;
- }
- 
- auto CPU::Recompiler::setupPipeline() -> void {
-@@ -49,6 +50,7 @@ auto CPU::Recompiler::deferSlowPath(std::initializer_list<sljit_jump*> enters, u
-   slow.runtimePc = emitPcMode == EmitPcMode::Runtime;
-   slow.vaddr = emitVaddr;
-   slow.deferredCycles = emitDeferredCycles;
-+  slow.flushes = emitFlushes;
- }
- 
- auto CPU::Recompiler::deferSlowPathCacheMiss(sljit_jump* enter, u32 paddr) -> void {
-@@ -59,6 +61,7 @@ auto CPU::Recompiler::deferSlowPathCacheMiss(sljit_jump* enter, u32 paddr) -> vo
-   slow.icachePaddr = paddr;
-   slow.vaddr = emitVaddr;
-   slow.deferredCycles = emitDeferredCycles;
-+  slow.flushes = emitFlushes;
- }
- 
- auto CPU::Recompiler::jitMemoryOpcode(u32 instruction, u32 size, u32 mode,
-diff --git a/ares/n64/cpu/recompiler.cpp b/ares/n64/cpu/recompiler.cpp
-index 8158048..1c0b845 100644
---- a/ares/n64/cpu/recompiler.cpp
-+++ b/ares/n64/cpu/recompiler.cpp
-@@ -223,6 +223,29 @@ This keeps write-side invalidation cheap (since it is bound to memory writes tha
- are extremely common) and moves cleanup work to lookup time.
- */
- 
-+#if defined(ARCHITECTURE_WASM)
-+//The key depends on a handful of registers that rarely change between two blocks, so the last
-+//result is kept together with the raw bytes it came from.
-+auto CPU::Recompiler::currentStateKey() -> u64 {
-+  static_assert(sizeof(self.scc.status) <= 24 && sizeof(self.fpu.csr) <= 16);
-+  u64 in[6] = {};
-+  std::memcpy(&in[0], &self.scc.status, sizeof(self.scc.status));
-+  std::memcpy(&in[3], &self.fpu.csr, sizeof(self.fpu.csr));
-+  in[5] = self.ipu.r[28].u64;
-+  u64 difference = in[0] ^ keyInputs[0] | in[1] ^ keyInputs[1] | in[2] ^ keyInputs[2]
-+                 | in[3] ^ keyInputs[3] | in[4] ^ keyInputs[4] | in[5] ^ keyInputs[5];
-+  u32 other = (self.ipu.r[29].u64 & 7) << 1 | rdram.mapIdentity;
-+  if(unlikely(difference || other != keyOther)) {
-+    std::memcpy(keyInputs, in, sizeof(in));
-+    keyOther = other;
-+    keyValue = computeStateKey();
-+  }
-+  return keyValue;
-+}
-+#else
-+auto CPU::Recompiler::currentStateKey() -> u64 { return computeStateKey(); }
-+#endif
-+
- auto CPU::Recompiler::computeStateKey() const -> u64 {
-   StateKey stateKey = 0;
-   bool reverseEndian = !self.scc.status.exceptionLevel
-@@ -296,6 +319,9 @@ auto CPU::Recompiler::section(u32 address) -> Section* {
-     return section;
+   if(context.littleEndian()) {
+     switch(vaddr & 3) {
+diff --git a/ares/n64/cpu/interpreter-scc.cpp b/ares/n64/cpu/interpreter-scc.cpp
+index c3d119b..987ffee 100644
+--- a/ares/n64/cpu/interpreter-scc.cpp
++++ b/ares/n64/cpu/interpreter-scc.cpp
+@@ -354,6 +354,10 @@ auto CPU::TLBWI() -> void {
    }
-   if(dirty) {
+   if(scc.index.tlbEntry >= TLB::Entries) return;
+   devirtualizeCache = {};
++  #if defined(ARCHITECTURE_WASM)
++  recompiler.forgetPages();
++  recompiler.leaveBlock();  //the code itself may be somewhere else now
++  #endif
+   tlb.entry[scc.index.tlbEntry] = scc.tlb;
+   tlb.entry[scc.index.tlbEntry].synchronize();
+   debugger.tlbWrite(scc.index.tlbEntry);
+@@ -366,6 +370,10 @@ auto CPU::TLBWR() -> void {
+   u8 index = getControlRandom();
+   if(index >= TLB::Entries) return;
+   devirtualizeCache = {};
++  #if defined(ARCHITECTURE_WASM)
++  recompiler.forgetPages();
++  recompiler.leaveBlock();  //the code itself may be somewhere else now
++  #endif
+   tlb.entry[index] = scc.tlb;
+   tlb.entry[index].synchronize();
+   debugger.tlbWrite(index);
+diff --git a/ares/n64/cpu/memory.cpp b/ares/n64/cpu/memory.cpp
+index f362ef6..595c0ad 100644
+--- a/ares/n64/cpu/memory.cpp
++++ b/ares/n64/cpu/memory.cpp
+@@ -193,6 +193,18 @@ auto CPU::write(PhysAccess access, u64 data) -> bool {
+   return busWrite<Size>(paddr, data), true;
+ }
+ 
++//Part of a word or doubleword, which is one access for the data cache. False if the memory isn't cached.
++auto CPU::writePartial(u64 vaddr, u32 size, u64 mask, u64 data) -> bool {
++  if(context.littleEndian()) return false;
++  auto access = devirtualize<Write, Byte>(vaddr);
++  if(!access) return true;
++  if(!access.cache) return false;
++  u32 paddr = access.paddr & ~(size - 1);
++  if(size == Word) dcache.modify<Word>(vaddr, paddr, mask, data);
++  if(size == Dual) dcache.modify<Dual>(vaddr, paddr, mask, data);
++  return true;
++}
++
+ template<u32 Size>
+ auto CPU::writeDebug(u64 vaddr, u64 data) -> bool {
+   Thread dummyThread{};
+diff --git a/ares/n64/cpu/serialization.cpp b/ares/n64/cpu/serialization.cpp
+index 47051a4..fc12bf5 100644
+--- a/ares/n64/cpu/serialization.cpp
++++ b/ares/n64/cpu/serialization.cpp
+@@ -22,9 +22,15 @@ auto CPU::serialize(serializer& s) -> void {
+     s(line.tagKey);
+     s(line.dirty);
+     s(line.index);
 +    #if defined(ARCHITECTURE_WASM)
-+    forgetQuickBlocks();
++    u64 none = 0; s(none); s(none);
++    s(cpu.dcache.words[&line - dcache.lines]);
++    line.setValid(line.valid());
++    #else
+     s(line.fillPc);
+     s(line.dirtyPc);
+     s(line.words);
 +    #endif
-     memory::jitprotect(false);
-     *section = {};
-     memory::jitprotect(true);
-@@ -304,12 +330,25 @@ auto CPU::Recompiler::section(u32 address) -> Section* {
-   return section;
- }
- 
--auto CPU::Recompiler::block(u64 vaddr, u32 address) -> Block* {
-+PROFILE_NOINLINE auto CPU::Recompiler::block(u64 vaddr, u32 address) -> Block* {
-+  #if defined(ARCHITECTURE_WASM)
-+  //most lookups repeat a recent one
-+  auto& quick = quickBlocks[(u32)vaddr >> 2 & 0xfff];
-+  if(likely(quick.vaddr == vaddr && quick.address == address && !*quick.sectionDirty && quick.stateKey == currentStateKey())) return quick.block;
-+  if(auto block = blockSlow(vaddr, address)) {
-+    quick = {vaddr, currentStateKey(), address, block, block->sectionDirty};
-+    return block;
-+  }
-+  return nullptr;
-+}
-+
-+auto CPU::Recompiler::blockSlow(u64 vaddr, u32 address) -> Block* {
-+  #endif
-   auto section = this->section(address);
-   if(!section) return nullptr;
- 
-   auto index = blockIndex(address);
--  auto stateKey = computeStateKey();
-+  auto stateKey = currentStateKey();
-   auto vaddrPage = vaddr & ~0xfffull;
-   for(auto block = section->blocks[index]; block; block = block->next) {
-     if(block->stateKey == stateKey && block->vaddrPage == vaddrPage) {
-@@ -331,6 +370,8 @@ auto CPU::Recompiler::block(u64 vaddr, u32 address) -> Block* {
-       section->lineBlocks[line] = 1;
-     }
-     block->sectionDirty = sectionDirty.data() + sectionIndex(block->startAddress);
-+    auto isIdle = [&](u32 address) { return std::ranges::find(emitIdleAddresses, address) != emitIdleAddresses.end(); };
-+    block->idle = isIdle(block->startAddress);
-     auto registerAlias = [&](u32 aliasAddress) -> Block* {
-       if(aliasAddress == block->startAddress) return block;
-       auto aliasIndex = blockIndex(aliasAddress);
-@@ -348,6 +389,7 @@ auto CPU::Recompiler::block(u64 vaddr, u32 address) -> Block* {
-       alias->startAddress = aliasAddress;
-       alias->endAddress = block->endAddress;
-       alias->sectionDirty = block->sectionDirty;
-+      alias->idle = isIdle(aliasAddress);
-       section->blocks[aliasIndex] = alias;
-       section->lineBlocks[sectionLineIndex(aliasAddress)] = 1;
-       return alias;
-@@ -560,7 +602,13 @@ auto CPU::Recompiler::emit(u64 vaddr, u32 address, u64 stateKey) -> Block* {
-   emitStateKeyChanged = false;
-   emitAllocatorFlushed = false;
-   emitAliasAddresses.clear();
--  if(unlikely(allocator.available() < 1_MiB)) {
-+  emitIdleAddresses.clear();
-+  #if defined(ARCHITECTURE_WASM)
-+  bool tooManyBlocks = webjit_live(0) >= 24576;  //games that keep reloading code would fill the function table
-+  #else
-+  constexpr bool tooManyBlocks = false;
-+  #endif
-+  if(unlikely(allocator.available() < 1_MiB || tooManyBlocks)) {
-     print("CPU JIT: flushing all blocks\n");
-     allocator.release();
-     reset();
-@@ -604,6 +652,9 @@ auto CPU::Recompiler::emit(u64 vaddr, u32 address, u64 stateKey) -> Block* {
- 
-   // Phase 3: begin host emission.
-   beginFunction(3, 3, 6, 2);
-+  #if defined(ARCHITECTURE_WASM)
-+  compiler->args[0] = (u32)(uintptr_t)&self; compiler->args[1] = (u32)(uintptr_t)&self.ipu.r[16]; compiler->args[2] = (u32)(uintptr_t)&self.fpu.r[16];
-+  #endif
-   slowPaths.clear();
-   emitDeferredCycles = 0;
- 
-@@ -611,13 +662,15 @@ auto CPU::Recompiler::emit(u64 vaddr, u32 address, u64 stateKey) -> Block* {
-   std::vector<u64>          pendingJumpVaddrs;
-   std::vector<sljit_jump*>  pendingJumpJumps;
- 
--  auto bindSlowPaths = [&](size_t first, sljit_label* resume, u32 deferredCycles, bool jumpEpilogFlag) -> void {
-+  auto bindSlowPaths = [&](size_t first, sljit_label* resume, u32 deferredCycles, u32 flushes, bool jumpEpilogFlag) -> void {
-     // Convert deferred slow-path placeholders into concrete resumes.
-     for(auto n = first; n < slowPaths.size(); n++) {
-       auto& slow = slowPaths[n];
-       if(slow.icacheMiss) continue;
-       slow.resume = resume;
--      slow.instructionCycles = deferredCycles - slow.deferredCycles;
-+      //what the instruction itself costs, and what the fast path still owes where both meet again
-+      slow.instructionCycles = slow.flushes == flushes ? deferredCycles - slow.deferredCycles : deferredCycles;
-+      slow.pendingCycles = emitDeferredCycles;
-       slow.jumpEpilog = jumpEpilogFlag;
-     }
-   };
-@@ -719,7 +772,8 @@ auto CPU::Recompiler::emit(u64 vaddr, u32 address, u64 stateKey) -> Block* {
-       }
-     }
- 
--    if(firstInstruction || (ii.vaddr & 0x1f) == 0) {
-+    //internal entries too: a jump into the middle of a line finds it missing just as one to its start does
-+    if(firstInstruction || isInternalEntry || (ii.vaddr & 0x1f) == 0) {
-       // Keep icache tag/coherency checks in sync with interpreter behavior.
-       flushDeferredCycles();
-       if(!self.icache.coherent(ii.vaddr, ii.address)) {
-@@ -745,8 +799,10 @@ auto CPU::Recompiler::emit(u64 vaddr, u32 address, u64 stateKey) -> Block* {
-     u32 jumpToSelf = 2 << 26 | u32(ii.vaddr >> 2 & 0x3ff'ffff);
-     if(unlikely(instruction == branchToSelf || instruction == jumpToSelf)) {
-       instructionCycles = 64 * 2;
-+      if(!lastInstruction && !plan.instructions[idx + 1].instruction) emitIdleAddresses.push_back(ii.address);
-     }
-     emitDeferredCycles += instructionCycles;
-+    u32 cyclesBeforeFlush = emitDeferredCycles, flushesBefore = emitFlushes;
-     // Synchronize cycles before any branch/helper boundary.
-     if(delaySlot || info.branch() || emitCallfEmitted) flushDeferredCycles();
- 
-@@ -774,7 +830,7 @@ auto CPU::Recompiler::emit(u64 vaddr, u32 address, u64 stateKey) -> Block* {
-     if(slowPaths.size() != slowPathStart) {
-       // New slow paths created by this opcode resume right after it.
-       auto resume = sljit_emit_label(compiler);
--      bindSlowPaths(slowPathStart, resume, emitDeferredCycles, !delaySlot);
-+      bindSlowPaths(slowPathStart, resume, cyclesBeforeFlush, flushesBefore, !delaySlot);
-     }
- 
-     bool prevIsConditionalBranch = delaySlot && idx > 0
-@@ -846,6 +902,7 @@ auto CPU::Recompiler::emit(u64 vaddr, u32 address, u64 stateKey) -> Block* {
-       mov32(PipelineReg(state), PipelineReg(nstate));
-       mov64(mem(IpuReg(pc)), PipelineReg(pc));
-       /*if(slow.jumpEpilog)*/ jumpEpilog(flag_nz);
-+      if(slow.pendingCycles) emitCpuStep(-(s32)slow.pendingCycles);  //the fast path adds these later
-     }
-     sljit_set_label(sljit_emit_jump(compiler, SLJIT_JUMP), slow.resume);
    }
+ 
+   for(auto& e : tlb.entry) {
 diff --git a/ares/n64/memory/io.hpp b/ares/n64/memory/io.hpp
 index 5119ee9..3084c90 100644
 --- a/ares/n64/memory/io.hpp
@@ -1389,7 +1197,7 @@ index 19bf547..1e270a2 100644
    }
    return ioWrite(address, data, thread);
 diff --git a/ares/n64/rsp/recompiler.cpp b/ares/n64/rsp/recompiler.cpp
-index 93fd1c3..685775f 100644
+index 93fd1c3..4a42d81 100644
 --- a/ares/n64/rsp/recompiler.cpp
 +++ b/ares/n64/rsp/recompiler.cpp
 @@ -22,8 +22,9 @@ Block lifecycle
@@ -1516,7 +1324,7 @@ index 93fd1c3..685775f 100644
    auto block = (Block*)allocator.acquire(sizeof(Block));
    beginFunction(3, 4);
 +  #if defined(ARCHITECTURE_WASM)
-+  compiler->args[0] = (u32)(uintptr_t)&self; compiler->args[1] = (u32)(uintptr_t)&self.ipu; compiler->args[2] = (u32)(uintptr_t)&self.vpu; compiler->owner = 1;
++  compiler->args[0] = (u32)(uintptr_t)&self; compiler->args[1] = (u32)(uintptr_t)&self.ipu; compiler->args[2] = (u32)(uintptr_t)&self.vpu;
 +  #endif
    u32 deferredClocks = 0;
    bool emitHomebrewMetrics = system.homebrewMode;
@@ -1563,7 +1371,7 @@ index b743688..1a45fac 100644
      block->execute(*this);
    } else {
 diff --git a/ares/n64/rsp/rsp.hpp b/ares/n64/rsp/rsp.hpp
-index 3f05ea5..297b4ed 100644
+index 3f05ea5..fd2652f 100644
 --- a/ares/n64/rsp/rsp.hpp
 +++ b/ares/n64/rsp/rsp.hpp
 @@ -195,6 +195,19 @@ struct RSP : Thread, Memory::RCP<RSP> {
@@ -1621,7 +1429,7 @@ index 3f05ea5..297b4ed 100644
      auto reset() -> void {
 -      context.fill();
 +      #if defined(ARCHITECTURE_WASM)
-+      webjit_reset(1);
++      webjit_reset();
 +      #endif
 +      for(auto& program : programs) program.lastUsed = 0;
 +      program = nullptr;
@@ -2017,28 +1825,6 @@ index 91c300e..5e2c3f0 100644
      }
      u64 data;
    };
-diff --git a/nall/nall/recompiler/generic/encoder-instructions.hpp b/nall/nall/recompiler/generic/encoder-instructions.hpp
-index 1e4b16d..d2ce504 100644
---- a/nall/nall/recompiler/generic/encoder-instructions.hpp
-+++ b/nall/nall/recompiler/generic/encoder-instructions.hpp
-@@ -462,6 +462,8 @@
- #elif defined(ARCHITECTURE_AMD64)
-     u8 opcode[] = {0xf3, 0x0f, 0x51, 0xc0};
-     sljit_emit_op_custom(compiler, opcode, sizeof(opcode));
-+#elif defined(ARCHITECTURE_WASM)
-+    sljit_emit_fop1(compiler, SLJIT_FSQRT_F32, SLJIT_FR(0), 0, SLJIT_FR(0), 0);
- #endif
-   }
- 
-@@ -472,6 +474,8 @@
- #elif defined(ARCHITECTURE_AMD64)
-     u8 opcode[] = {0xf2, 0x0f, 0x51, 0xc0};
-     sljit_emit_op_custom(compiler, opcode, sizeof(opcode));
-+#elif defined(ARCHITECTURE_WASM)
-+    sljit_emit_fop1(compiler, SLJIT_FSQRT_F64, SLJIT_FR(0), 0, SLJIT_FR(0), 0);
- #endif
-   }
- 
 diff --git a/nall/nall/recompiler/generic/generic.hpp b/nall/nall/recompiler/generic/generic.hpp
 index b032bd5..a888c3e 100644
 --- a/nall/nall/recompiler/generic/generic.hpp

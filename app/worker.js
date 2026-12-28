@@ -130,6 +130,8 @@ function emulatorMain(scope) {
       gap: Math.max(0, ...whole.map(s => s.gap)),
       losses: lostCount,
       inUse: core._web_stat(3),
+      reused,
+      translated: core._web_stat(7),
       memory: core.memory.buffer.byteLength,
       hz: pace.hz,
       rate: fieldRate,
@@ -580,6 +582,16 @@ function emulatorMain(scope) {
     return !r ? null : r == 2 ? 'version' : 'damaged';
   }
 
+  // What was translated in earlier sessions saves doing it again. It gets compiled while the game already runs.
+  let reused = 0;
+  async function reuse(code) {
+    try {
+      reused = await core.useCode(await expand(code), lock);
+    } catch (error) {
+      console.error('kept code', error);
+    }
+  }
+
   const calls = {
     async init(m) {
       gpu = await N64GPU.create(scope.navigator?.gpu, m.shaders);
@@ -645,6 +657,8 @@ function emulatorMain(scope) {
         trouble = await insertState(state);
         if (trouble) insert(wanted);
       }
+      reused = 0;
+      if (m.code) reuse(m.code);
       return {
         trouble,
         title: core.UTF8ToString(core._web_title()).trim(),
@@ -722,6 +736,10 @@ function emulatorMain(scope) {
         throw new Error(trouble == 'version' ? 'This save state comes from another version of Prong.' : 'This save state is damaged.');
       shown = -1;
       if (gpu.frame && !running) present();
+    },
+    // Translated code worth keeping for the next session, or nothing if there is none that isn't kept already.
+    async code() {
+      return core._web_code_unsaved() ? squeeze(core.keepCode()) : null;
     },
     shot(m) {
       return capture(m.width);

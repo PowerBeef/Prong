@@ -79,7 +79,10 @@ const Report = {
       ['Work for one picture', `${ms(r.typical)}, the slowest 1% ${ms(r.slow)}, the worst ${ms(r.worst)}`],
       ['Pictures lost', count(r.lost)],
       ['Longest standstill', ms(r.gap)],
-      ['Code translated', `${count(m.blocks)} blocks, ${megabytes(m.bytes)}, ${count(r.inUse)} in use`],
+      [
+        'Code translated',
+        `${count(m.blocks)} blocks, ${megabytes(m.bytes)}, ${megabytes(r.inUse)} in use, ${count(r.reused)} parts kept from before`,
+      ],
       ['Processor stops', `${each(m.stops)} a picture`],
       ['RSP code looked up', `${each(m.lookups)} times a picture, ${each(m.programs)} changes`],
       ['Waits for the graphics', `${count(m.waits)}, ${ms(m.readbackMs)} in all${m.again ? `, ${count(m.again)} run again` : ''}`],
