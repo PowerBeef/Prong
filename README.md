@@ -36,7 +36,7 @@ The page itself needs Python 3 and Node:
 
 ```sh
 npm install
-npm run build        # writes dist/prong.html
+npm run build        # writes dist/prong.html, and docs/ for GitHub Pages
 npm start            # serves it on http://localhost:8080
 ```
 
@@ -57,6 +57,7 @@ The first run fetches ares at the commit in `core/ares.commit` and applies `core
 | `demo/` | Bumper Stars, the built-in game, with its source |
 | `test/` | Tests, in a browser and on the core alone |
 | `dist/` | The finished page |
+| `docs/` | The same page as a website, for GitHub Pages |
 
 `app/layout.js` decides where every control goes. `app/brand.py` draws the logo and icon.
 
@@ -67,7 +68,7 @@ npx playwright install chromium
 npm test             # or: npm test -- plan touch
 ```
 
-Set `CHROME` to use another browser. On a computer without a GPU, `VK_DRIVER_FILES` can point to a software Vulkan driver.
+`test/site.cjs` checks the website version, with its offline copy, at its real address. Set `CHROME` to use another browser. On a computer without a GPU, `VK_DRIVER_FILES` can point to a software Vulkan driver.
 
 `test/core` checks the core without a browser, for example `node --experimental-wasm-jspi test/core/state.cjs demo/bumper.z64`.
 

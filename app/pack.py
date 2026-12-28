@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # puts the whole app into one HTML file: pack.py [output] [--page] [--nojspi]
+# pack.py --site writes the same page for GitHub Pages into docs/, with its icons and manifest as files next to it
 import base64,gzip,json,os,re,sys
-here=os.path.dirname(os.path.abspath(__file__)); root=os.path.dirname(here); web=root+'/core/'; args=[a for a in sys.argv[1:] if not a.startswith('--')]; out=args[0] if args else root+'/dist/prong.html'
+here=os.path.dirname(os.path.abspath(__file__)); root=os.path.dirname(here); web=root+'/core/'; args=[a for a in sys.argv[1:] if not a.startswith('--')]; site='--site' in sys.argv; out=args[0] if args else root+('/docs/index.html' if site else '/dist/prong.html'); address='https://powerbeef.github.io/Prong/'
 read=lambda p,m='r':open(p,m).read()
 def packed(data): return base64.b64encode(gzip.compress(data if isinstance(data,bytes) else data.encode(),9,mtime=0)).decode()
 js=lambda s:s.replace('</script','<\\/script').replace('<!--','<\\!--')
@@ -14,7 +15,15 @@ app='\n'.join(read(f'{here}/{n}.js') for n in ('store','layout','pads','net','qu
 app=re.sub(r"\nif\s*\(typeof module[^\n]*",'',app)
 parts={'page':'--page' in sys.argv,'noJSPI':'--nojspi' in sys.argv}
 icons=''
-if os.path.exists(here+'/icons'):
+about='A Nintendo 64 emulator in one HTML file, with touch controls, controllers and online play. No games included.'
+if site:
+    import shutil
+    os.makedirs(root+'/docs',exist_ok=True); open(root+'/docs/.nojekyll','w').close(); shutil.copy(here+'/sw.js',root+'/docs/sw.js')
+    for n in ('180','192','512'): shutil.copy(f'{here}/icons/{n}.png',f'{root}/docs/icon-{n}.png')
+    manifest={'id':'/Prong/','name':'Prong','short_name':'Prong','description':about,'display':'fullscreen','background_color':'#14151c','theme_color':'#14151c','start_url':'./','scope':'./','icons':[{'src':'icon-192.png','sizes':'192x192','type':'image/png','purpose':'any'},{'src':'icon-512.png','sizes':'512x512','type':'image/png','purpose':'any maskable'}]}
+    open(root+'/docs/manifest.webmanifest','w').write(json.dumps(manifest,indent=1)+'\n')
+    icons=f'<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-180.png"><link rel="manifest" href="manifest.webmanifest"><link rel="canonical" href="{address}"><meta property="og:title" content="Prong"><meta property="og:description" content="{about}"><meta property="og:url" content="{address}"><meta property="og:type" content="website"><meta property="og:image" content="{address}screens.png"><meta name="twitter:card" content="summary_large_image">'
+else:
     b=lambda n:'data:image/png;base64,'+base64.b64encode(read(f'{here}/icons/{n}.png','rb')).decode()
     manifest={'name':'Prong','short_name':'Prong','display':'fullscreen','background_color':'#14151c','theme_color':'#14151c','start_url':'.','icons':[{'src':b('192'),'sizes':'192x192','type':'image/png','purpose':'any'},{'src':b('512'),'sizes':'512x512','type':'image/png','purpose':'any maskable'}]}
     icons=f'<link rel="icon" href="{b("192")}"><link rel="apple-touch-icon" href="{b("180")}">'

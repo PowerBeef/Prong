@@ -5,7 +5,7 @@
   "description": "A Nintendo 64 emulator in one HTML file, built on ares and WebGPU",
   "license": "ISC",
   "scripts": {
-    "build": "python3 app/pack.py",
+    "build": "python3 app/pack.py && python3 app/pack.py --site",
     "core": "./core/build.sh",
     "test": "node test/run.cjs",
     "start": "npx --yes http-server dist -p 8080 -c-1"
