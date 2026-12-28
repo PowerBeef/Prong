@@ -1109,7 +1109,7 @@ async function statesSheet(back) {
       statesSheet(back);
     },
     async load(b) {
-      await Engine.call('loadState', { data: states[b.dataset.k - 1].data });
+      await Engin.call('loadState', { data: states[b.dataset.k - 1].data });
       closeSheet();
     },
   });

@@ -70,7 +70,7 @@ jobs:
 
   from-source:
     name: The core from source
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: true
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
