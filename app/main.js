@@ -57,7 +57,7 @@ function gameSheet(game) {
       ${own ? `<h3>This cartridge</h3><div class="list"><button data-do="rename">Rename</button><button data-do="export">Save its game data to a file</button><button data-do="import">Load game data from a file</button><button data-do="remove">Remove from this device</button></div>` : ''}`, body => act(body, {
       play: () => { closeSheet(); return play(game, { resume: auto && 'auto' }); }, earlier: () => { closeSheet(); return play(game, { resume: 'earlier' }); }, fresh: () => { closeSheet(); return play(game, {}); }, together: () => togetherSheet(game),
       rename: () => sheet('Rename', `<input class="field" id="newName" value="${esc(game.name)}" maxlength="60"><p></p><button class="accent" data-do="ok">Save name</button>`, b => act(b, { async ok() { game.name = $('newName').value.trim() || game.name; await Store.put('games', game.id, game); closeSheet(); showLibrary(); } })),
-      async export() { const saves = Unstored.get(game.id) ?? await Store.get('saves', game.id); if (!saves) return toast('This game has not saved anything yet.'); exportSaves(game, saves); },
+      async export() { const saves = Unstored.get(game.id) ?? await Store.get('saves', game.id); if (!saves) return toast('This game has not saved anything yet.'); return exportSaves(game, saves); },
       import: () => pick(async file => { await importSaves(game, file); toast('Game data loaded. The next start uses it.'); }),
       remove: () => sheet(`Remove ${game.name}?`, `<p class="lead">The cartridge file, its saves and its save states are deleted from this device. This can't be undone.</p><div class="two"><button data-do="no">Keep it</button><button class="accent stop" data-do="yes">Remove</button></div>`, b => act(b, { no: closeSheet, async yes() { Unstored.delete(game.id); for (const s of ['games', 'roms', 'saves']) await Store.remove(s, game.id); for (const k of ['auto', 'earlier', 'old', 1, 2, 3]) await Store.remove('states', game.id + ':' + k); closeSheet(); showLibrary(); toast('Removed.'); } })),
     }));
@@ -65,16 +65,23 @@ function gameSheet(game) {
 }
 base64url.to8 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192)); return btoa(s); };
 base64url.from8 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-function exportSaves(game, saves) { return download(new Blob([JSON.stringify({ prong: 1, game: game.name, id: game.id, saves: Object.fromEntries(Object.entries(saves).map(([k, v]) => [k, base64url.to8(v)])) })], { type: 'application/json' }), game.name + ' saves.json'); }
+function exportSaves(game, saves) { return download(JSON.stringify({ prong: 1, game: game.name, id: game.id, saves: Object.fromEntries(Object.entries(saves).map(([k, v]) => [k, base64url.to8(v)])) }), game.name + ' saves.json'); }
 async function importSaves(game, file) {
   const bytes = await bytesOf(file), saves = await Store.get('saves', game.id) || {};
   if (bytes[0] == 123) { const j = JSON.parse(untext.decode(bytes)); if (!j.prong) throw new Error('This file holds no game data.'); if (j.id != game.id) throw new Error(`This is game data for ${j.game}.`); for (const [k, v] of Object.entries(j.saves)) saves[k] = base64url.from8(v); }
   else { const kind = /\.eep$/i.test(file.name) ? 'eeprom' : /\.sra$/i.test(file.name) ? 'ram' : /\.fla$/i.test(file.name) ? 'flash' : /\.(mpk|pak)$/i.test(file.name) ? 'pak1' : null; if (!kind) throw new Error('Use a file saved by Prong, or one that ends in .eep, .sra, .fla or .mpk.'); saves[kind] = bytes; }
   await Store.put('saves', game.id, saves); Unstored.delete(game.id); await Store.remove('states', game.id + ':auto');
 }
-function download(blob, name) {
-  const file = new File([blob], name, { type: blob.type }); if (isPhone && navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] }).catch(() => {});
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+// Claude's artifact viewer blocks the usual ways and has its own, which asks the player first.
+let saver; const viewerSaves = () => saver ??= Promise.race([window.claude.use('downloads').catch(() => null), wait4(5000)]); if (window.claude?.use) viewerSaves();
+async function download(text, name) {
+  if (window.claude?.use) {
+    const files = await viewerSaves(); if (!files) { saver = null; throw new Error("Files can't be saved from this page. Open Prong from its own web address for that."); }
+    return files.save({ filename: name, data: text }).catch(error => { if (error?.code != 'declined') throw new Error("The file wasn't saved. " + (error?.message || '')); });
+  }
+  const file = new File([text], name, { type: 'application/json' });
+  if (isPhone && navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] }).catch(error => { if (error.name != 'AbortError') throw new Error("The file wasn't saved. " + error.message); });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 let picked; function pick(f) { picked = f; const input = $('file'); input.value = ''; input.multiple = f == addFiles; input.click(); }
 $('file').onchange = async e => { const list = [...e.target.files]; try { if (picked == addFiles) await addFiles(list); else for (const f of list) await picked(f); } catch (error) { oops(error); } };
@@ -300,7 +307,7 @@ function settingsSheet(back) {
 async function backup() {
   const out = { prongBackup: 1, settings: {}, saves: {}, states: {}, games: await Store.all('games') }; for (const [k, v] of Object.entries(settings)) if (typeof v != 'function') out.settings[k] = v;
   for (const k of await Store.keys('saves')) out.saves[k] = Object.fromEntries(Object.entries(await Store.get('saves', k)).map(([n, v]) => [n, base64url.to8(v)])); for (const k of await Store.keys('states')) { const s = await Store.get('states', k); out.states[k] = { ...s, data: base64url.to8(new Uint8Array(s.data)) }; }
-  download(new Blob([JSON.stringify(out)], { type: 'application/json' }), 'Prong backup.json');
+  return download(JSON.stringify(out), 'Prong backup.json');
 }
 async function restore(file) {
   let j; try { j = JSON.parse(untext.decode(await bytesOf(file))); } catch {} if (!j?.prongBackup) throw new Error('This is not a Prong backup file.');
