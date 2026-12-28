@@ -271,14 +271,22 @@ function emulatorMain(scope) {
 
   // The browser has taken the graphics device away: memory ran low, a driver failed, or the phone slept for long. The
   // console is unharmed. It goes on from its own copy of memory, on a new device. Runs inside lock(), between two fields.
-  let lostCount = 0;
+  let lostCount = 0,
+    hurry = null; // while heal() waits: ends the waiting, because somebody wants to stop or to leave
   const losses = [],
     rest = ms => new Promise(done => setTimeout(done, ms));
   async function heal() {
     if (!gpu.lost) return;
     const beat = setInterval(() => post({ t: 'alive' }), 1000),
       now = performance.now();
-    let trouble;
+    let trouble,
+      leaving = false;
+    const hurried = new Promise(done => {
+      hurry = () => {
+        leaving = true;
+        done();
+      };
+    });
     post({ t: 'graphics', state: 'lost' });
     try {
       lostCount++;
@@ -291,9 +299,9 @@ function emulatorMain(scope) {
           rest(limit).then(() => {
             if (gpu.lost) throw new Error('No answer');
           }); // the first time, everything was compiled as well
-      for (const wait of [0, 100, 300, 600, 1000, 2000, 3000]) {
-        await rest(wait);
-        if (performance.now() - now > 2 * limit) break;
+      for (const wait of [0, 100, 300, 600, 1000, 2000, 3000, 5000]) {
+        await Promise.race([rest(wait), hurried]);
+        if (leaving || performance.now() - now > 2 * limit) break;
         try {
           await Promise.race([gpu.open(), late()]);
           context?.configure(surface());
@@ -309,6 +317,7 @@ function emulatorMain(scope) {
       throw error;
     } finally {
       clearInterval(beat);
+      hurry = null;
     }
     shown = -1;
     post({ t: 'graphics', state: 'back' });
@@ -883,6 +892,7 @@ function emulatorMain(scope) {
   return async message => {
     const m = message;
     if (instant[m.t]) return instant[m.t](m);
+    if (['stop', 'saves', 'saveState'].includes(m.t)) hurry?.();
     try {
       const r = ['init', 'stop', 'check'].includes(m.t) ? await calls[m.t](m) : await lock(() => calls[m.t](m));
       post({ t: 'reply', id: m.id, r });
