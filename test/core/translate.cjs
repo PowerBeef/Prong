@@ -59,6 +59,9 @@ const Kinds = [
     },
   ],
   [1, () => word(17, one([0, 1, 2, 4, 5]), register(), (below(8) ? below(32) : 31) * 2048)],
+  // cache commands, and reads of the control registers
+  [2, () => word(0x2f, pointer(), one([0, 0x10, 0x01, 0x11, 0x15, 0x19, 0x0d, 0x14, 0x18, 0x05]), ((below(64) - 16) * 8) & 0xffff)],
+  [1, () => word(16, 0, register(), one([0, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 28, 30]) * 2048)],
   [
     4,
     () => {

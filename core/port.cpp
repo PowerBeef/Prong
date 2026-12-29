@@ -178,6 +178,9 @@ API u32 web_code_count() { return ares::Nintendo64::cpu.recompiler.arriving.size
 API bool web_code_ready(u32 number, u32 slot) { return ares::Nintendo64::cpu.recompiler.ready(number, slot); }
 API void web_code_done() { ares::Nintendo64::cpu.recompiler.arrived(); codeBuffer = {}; }
 API void web_code_free() { codeBuffer = {}; }
+//Where the large parts of the two processors begin. What translated code uses all the time lies before that, and an ARM
+//processor reaches the first 32 KB with a single instruction.
+API u32 web_reach() { return (u32)(uintptr_t)&ares::Nintendo64::cpu.tlb; }
 API u32 web_code_helper(u32 n) { return ares::Nintendo64::translateHelper(n); }
 API bool web_code_unsaved() { return ares::Nintendo64::cpu.recompiler.unsaved; }
 API void web_code_limit(u32 bytes, u32 instructions) { auto& r = ares::Nintendo64::cpu.recompiler; r.codeLimit = bytes; r.opLimit = instructions; }  // for tests

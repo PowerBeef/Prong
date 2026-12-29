@@ -74,9 +74,10 @@ The first run fetches ares at the commit in `core/ares.commit` and applies `core
 
 ```sh
 npx playwright install chromium
-npm test                    # everything, about 20 minutes on a slow computer
+npm test                    # everything but the last, about 20 minutes on a slow computer
 npm test -- core            # what needs no browser
 npm test -- sheets lag      # only these
+npm test -- phone           # the work on an Android phone, on Linux only
 ```
 
 GitHub runs all of them with every push. Every night it also builds the core from source and compares it with `core/out`, byte for byte.
@@ -94,9 +95,10 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 | `builds` | Names of builds, the report, rooms with two versions |
 | `code` | Translated code kept from one session to the next; code of another build or damaged code |
 | `lag`, `life`, `relay` | Online play, also over a bad connection |
+| `phone` | What a picture costs an Android phone: the ARM instructions of Bumper Stars, counted on a make-believe phone that `test/phone/setup.sh` makes the first time. It fails when they grow by more than 3 % |
 | `site` | The website, with its offline copy, at its real address. Needs `openssl` |
 
-After a change that is meant to change them, `core/check` and `core/programs` write new values with `--write`. Set `CHROME` to use another browser. On a computer without a graphics card, `VK_DRIVER_FILES` can point to a software Vulkan driver, and `test/software-gpu.sh` makes a browser that uses it.
+After a change that is meant to change them, `core/check`, `core/programs` and `phone` write new values with `--write`. Set `CHROME` to use another browser. On a computer without a graphics card, `VK_DRIVER_FILES` can point to a software Vulkan driver, and `test/software-gpu.sh` makes a browser that uses it.
 
 The core tests need Node 24 with `--experimental-wasm-jspi` for the way that phones with a recent browser take; `npm test` sees to that.
 

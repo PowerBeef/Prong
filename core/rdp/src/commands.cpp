@@ -636,9 +636,15 @@ void CommandProcessor::enqueue_command(const uint32_t *words)
 		/* 0x3c */ OP(set_combine), OP(set_texture_image), OP(set_mask_image), OP(set_color_image),
 	};
 #undef OP
-	auto func = funcs[(words[0] >> 24) & 63];
+	unsigned code = (words[0] >> 24) & 63;
+	auto func = funcs[code];
+	bool triangle = code >= 8 && code < 16;
+	if (!triangle && (code < 0x26 || code > 0x29))
+		renderer.last.tile = -1;
 	if (func)
 		(this->*func)(words);
+	if (code == 0x24 || code == 0x25 || code == 0x36)
+		renderer.last.tile = -1;
 }
 
 void CommandProcessor::init()

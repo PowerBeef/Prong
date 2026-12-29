@@ -57,7 +57,7 @@ struct Recompiler {
   struct Function {
     u32 slot = 0;              //in the function table, 0 while the browser compiles it
     std::vector<u16> entries;  //the blocks it can be entered at
-    std::vector<u8> body;
+    std::vector<u8> body, hints;
   };
   struct Window {
     u64 vaddr;
@@ -138,6 +138,9 @@ struct Recompiler {
   auto execute(const Op& op) -> bool;
   auto fillLine(u32 n) -> void;
   auto assist(u32 n, u32 taken) -> u32;
+  auto putBack(DataCache::Line& line) -> bool;
+  auto bring(u64 vaddr, u32 low) -> u32;
+  auto shortly(u32 n, u64 vaddr) -> u32;
   auto quickFloat(u32 instruction) -> bool;
   auto want(Window* window) -> void;
   auto translateWanted() -> void;
@@ -155,11 +158,14 @@ struct Recompiler {
   u32 waited = 0;
   u32 activeSection = Never;
   Window* active = nullptr;
-  struct Quick { u64 vaddr = 1; u32 address = 0, key = 0; Block* block = nullptr; } quick[4096];
+  struct Quick { u64 vaddr = 1; u32 address = 0, key = 0; Block* block = nullptr; };
+  std::array<Quick, 4096>& quick = *new std::array<Quick, 4096>;  //elsewhere, like all that is large: see cpu.cpp
   //Where functions find each other without coming back here. What is in this table can be entered as it is: whatever
   //takes that away, like a write to the code or a new entry in the TLB, removes it.
   enum : u32 { Nowhere = 1 };
-  struct Jump { u32 address = Nowhere, key = 0, function = 0, entry = 0; Window* window = nullptr; u32 section = 0; s32 before = 0; u32 padding = 0; } jumps[4096];
+  struct Jump { u32 address = Nowhere, key = 0, function = 0, entry = 0; Window* window = nullptr; u32 section = 0; s32 before = 0; u32 padding = 0; };
+  struct alignas(4096) Jumps : std::array<Jump, 4096> {};
+  Jumps& jumps = *new Jumps;
   std::vector<Jump*> mapped;
   struct Page { u64 vaddr = 1; u32 address = 0; u8 space = 0; } pages[64];  //where mapped code is
   u64 keyInputs[3] = {};

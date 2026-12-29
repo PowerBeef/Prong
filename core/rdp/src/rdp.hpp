@@ -166,6 +166,9 @@ public:
 		unsigned max_shaded_tiles = 0;
 	} stream;
 
+	//what the last primitive was made of still holds for the next one, unless a command came between that changes it
+	struct { InstanceIndices indices; int tile = -1; } last;
+
 private:
 	bool tmem_upload_needs_flush(uint32_t addr) const;
 	void reset_context();

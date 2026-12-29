@@ -1,5 +1,6 @@
 // What the translators for the two processors share: writing WebAssembly by hand, byte by byte.
 #pragma once
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -33,30 +34,42 @@ enum : u8 {
   i32x4_extmul_low_s = 188, i32x4_extmul_high_s, i32x4_extmul_low_u, i32x4_extmul_high_u,
 };
 
+//A function's code, and which way its branches usually go, as the browser wants to have it.
+struct Code { Bytes body, hints; };
+//The places of branches in the code, and 0 or 1.
+using Hints = std::vector<std::pair<u32, u8>>;
+
 //A module of functions, each exported under its number. All of them have type 0. `types` holds the types, `imports`
 //the type of each function of the core that they call: number k is imported as "k". The memory comes as "m", the
-//function table as "t".
-inline auto module(const Bytes& types, const Bytes& imports, const std::vector<Bytes>& bodies) -> Bytes {
+//function table as "t". It says how large the memory is by now (it never shrinks), which saves the browser the check of
+//every address that is known beforehand.
+inline auto module(const Bytes& types, const Bytes& imports, const std::vector<Code>& functions) -> Bytes {
   Bytes m = {0, 'a', 's', 'm', 1, 0, 0, 0}, s;
   auto section = [&](u8 id) { m.push_back(id); leb(m, s.size()); m.insert(m.end(), s.begin(), s.end()); s.clear(); };
   auto name = [&](const std::string& n) { leb(s, n.size()); s.insert(s.end(), n.begin(), n.end()); };
   s = types; section(1);
   leb(s, imports.size() + 2);
   for(u32 k = 0; k < imports.size(); k++) { name("e"); name(std::to_string(k)); s.push_back(0); s.push_back(imports[k]); }
-  name("e"); name("m"); s.push_back(2); s.push_back(0); s.push_back(1);
+  name("e"); name("m"); s.push_back(2); s.push_back(0); leb(s, __builtin_wasm_memory_size(0));
   name("e"); name("t"); s.push_back(1); s.push_back(0x70); s.push_back(0); s.push_back(1); section(2);
-  leb(s, bodies.size()); for(auto& _ : bodies) s.push_back(0); section(3);
-  leb(s, bodies.size()); for(u32 k = 0; k < bodies.size(); k++) { name(std::to_string(k)); s.push_back(0); leb(s, imports.size() + k); } section(7);
-  leb(s, bodies.size()); for(auto& b : bodies) { leb(s, b.size()); s.insert(s.end(), b.begin(), b.end()); } section(10);
+  leb(s, functions.size()); for(auto& _ : functions) s.push_back(0); section(3);
+  leb(s, functions.size()); for(u32 k = 0; k < functions.size(); k++) { name(std::to_string(k)); s.push_back(0); leb(s, imports.size() + k); } section(7);
+  name("metadata.code.branch_hint"); leb(s, std::ranges::count_if(functions, [](auto& f) { return !f.hints.empty(); }));
+  for(u32 k = 0; k < functions.size(); k++) if(auto& h = functions[k].hints; !h.empty()) leb(s, imports.size() + k), s.insert(s.end(), h.begin(), h.end());
+  section(0);
+  leb(s, functions.size()); for(auto& f : functions) { leb(s, f.body.size()); s.insert(s.end(), f.body.begin(), f.body.end()); } section(10);
   return m;
 }
 
 //The locals in front of a function's code.
-inline auto body(const Bytes& locals, const Bytes& code) -> Bytes {
-  Bytes body, groups; u32 runs = 0;
+inline auto assemble(const Bytes& locals, const Bytes& code, const Hints& hints) -> Code {
+  Bytes body, groups, where; u32 runs = 0;
   for(u32 k = 0; k < locals.size();) { u32 m = k; while(m < locals.size() && locals[m] == locals[k]) m++; leb(groups, m - k); groups.push_back(locals[k]); runs++; k = m; }
-  leb(body, runs); body.insert(body.end(), groups.begin(), groups.end()); body.insert(body.end(), code.begin(), code.end());
-  return body;
+  leb(body, runs); body.insert(body.end(), groups.begin(), groups.end());
+  if(!hints.empty()) leb(where, hints.size());
+  for(auto& [at, likely] : hints) leb(where, body.size() + at), where.push_back(1), where.push_back(likely);
+  body.insert(body.end(), code.begin(), code.end());
+  return {body, where};
 }
 
 //Functions of the core are named by their place in the function table.

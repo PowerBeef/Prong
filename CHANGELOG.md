@@ -2,6 +2,11 @@
 
 A version is released by itself once its part below is written and it has passed the tests. See "Release it" in the [README](README.md).
 
+## 1.5.0
+
+- Much less work for the processor, above all on Android phones. A picture takes 40 % fewer instructions there, counted over seven games on a make-believe phone. Not measured on a real one yet.
+- Games also start with less work.
+
 ## 1.4.1
 
 - Games no longer stop on iPhones with a message about "JSPI" in its details, as Killer Instinct Gold did in its menus.

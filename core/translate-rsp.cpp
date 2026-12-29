@@ -421,6 +421,8 @@ struct RspWriter {
   }
 
   auto op(u8 v) -> void { b.push_back(v); }
+  Hints hints;
+  auto rarely(u8 v) -> void { hints.push_back({(u32)b.size(), 0}); op(v); }  //a branch that is hardly ever taken
   auto simd(u8 v) -> void { op(0xfd); leb(b, v); }
   auto local(u8 type) -> u32 { locals.push_back(type); return locals.size() + 1; }
   auto get(u32 l) -> void { op(0x20); leb(b, l); }
@@ -439,6 +441,7 @@ struct RspWriter {
   //---- where branches lead ----
   auto begin(u8 kind) -> u32 { op(kind); op(Void); open.push_back(++labels); return labels; }
   auto end() -> void { op(end_); open.pop_back(); }
+  auto rarelyTo(u32 label) -> void { hints.push_back({(u32)b.size(), 0}); to(br_if, label); }
   auto to(u8 kind, u32 label) -> void { u32 depth = 0; while(open[open.size() - 1 - depth] != label) depth++; op(kind); leb(b, depth); }
   auto depth(u32 label) -> u32 { u32 depth = 0; while(open[open.size() - 1 - depth] != label) depth++; return depth; }
 
@@ -523,7 +526,7 @@ struct RspWriter {
   template<typename F, typename G> auto around(Where a, u32 size, u8 type, F&& slow, G&& quick) -> void {
     if(size == 1 || a.fixed && a.address <= 0x1000 - size) return quick();
     if(a.fixed) return slow();
-    get(at); i32(0x1000 - size); op(i32_gt_u); op(if_); op(type); open.push_back(0);
+    get(at); i32(0x1000 - size); op(i32_gt_u); rarely(if_); op(type); open.push_back(0);
     slow(); op(else_); quick(); end();
   }
   auto swap16() -> void { set(one); get(one); i32(8); op(i32_shl); get(one); i32(8); op(i32_shr_u); op(i32_or); }
@@ -574,7 +577,7 @@ struct RspWriter {
   auto jump(u32 v, bool tail) -> void;
   auto segment(u32 n) -> void;
   auto region(u32 first, u32 last, bool root) -> void;
-  auto write() -> Bytes;
+  auto write() -> Code;
 };
 
 // ---- loads and stores of vectors ----
@@ -619,7 +622,7 @@ auto RspWriter::loadVector(u32 i) -> void {
       readVector(vt); get(one); wide(v128_load, place(keep)); simd(v128_and); simd(v128_or); writeVector(vt);
     };
     if(kind == 5) return general();
-    get(at); i32(15); op(i32_and); op(if_); op(Void); open.push_back(0); general(); op(else_);
+    get(at); i32(15); op(i32_and); rarely(if_); op(Void); open.push_back(0); general(); op(else_);
     get(at); wide(v128_load, dmem()); set(x); get(x); get(x); shuffle([](u32 n) { return 15 - n; }); writeVector(vt); end();
     return;
   }
@@ -630,7 +633,7 @@ auto RspWriter::loadVector(u32 i) -> void {
       writeVector(vt);
     };
     if(a.fixed) { if(a.address & 7) anyMemory(i); else quick(); return; }
-    get(at); i32(7); op(i32_and); op(if_); op(Void); open.push_back(0); anyMemory(i); op(else_); quick(); end();
+    get(at); i32(7); op(i32_and); rarely(if_); op(Void); open.push_back(0); anyMemory(i); op(else_); quick(); end();
   }
   }
 }
@@ -659,7 +662,7 @@ auto RspWriter::transpose(u32 i, u32 rs, u32 group, u32 first, s32 distance, boo
   u32 mask = isStore ? 7 : 15;
   if(a.fixed) { if(a.address & mask || a.address > 0xff0) anyMemory(i); else quick(); return; }
   get(at); i32(mask); op(i32_and); if(isStore) get(at), i32(0xff0), op(i32_gt_u), op(i32_or);
-  op(if_); op(Void); open.push_back(0); anyMemory(i); op(else_); quick(); end();
+  rarely(if_); op(Void); open.push_back(0); anyMemory(i); op(else_); quick(); end();
 }
 
 auto RspWriter::storeVector(u32 i) -> void {
@@ -695,7 +698,7 @@ auto RspWriter::storeVector(u32 i) -> void {
       get(two); wide(v128_load, dmem()); get(one); wide(v128_load, place(keep)); simd(v128_and); simd(v128_or); wide(v128_store, dmem());
     };
     if(kind == 5) return general();
-    get(at); i32(15); op(i32_and); op(if_); op(Void); open.push_back(0); general(); op(else_);
+    get(at); i32(15); op(i32_and); rarely(if_); op(Void); open.push_back(0); general(); op(else_);
     get(at); readVector(vt); readVector(vt); shuffle([](u32 n) { return 15 - n; }); wide(v128_store, dmem()); end();
     return;
   }
@@ -1091,8 +1094,8 @@ auto RspWriter::jump(u32 v, bool tail) -> void {
 
 //Time may be up: the clocks that are left are on the stack.
 auto RspWriter::check() -> void {
-  i32(0); op(i32_le_s); op(if_); op(Void); open.push_back(0);
-  get(Left); call(More); tee(Left); op(i32_eqz); to(br_if, leave); end();
+  i32(0); op(i32_le_s); rarely(if_); op(Void); open.push_back(0);
+  get(Left); call(More); tee(Left); op(i32_eqz); rarelyTo(leave); end();
 }
 
 //The block at work is over: on to the next one, unless time is up or the way there isn't known.
@@ -1103,7 +1106,7 @@ auto RspWriter::go(const Block& block, u32 exit, bool tail) -> void {
     tee(Left);
     if(block.stops) { op(drop_); return to(br, leave); }
     check();
-    get(target); memory(i32_load, place(function.tables[block.table][0])); tee(two); op(i32_eqz); to(br_if, leave);
+    get(target); memory(i32_load, place(function.tables[block.table][0])); tee(two); op(i32_eqz); rarelyTo(leave);
     get(Left); get(two); i32(16); op(i32_shr_s); op(i32_sub); set(Left);
     get(two); i32(0xffff); op(i32_and); set(Entry); return to(br, regions[0]->label);
   }
@@ -1151,7 +1154,7 @@ auto RspWriter::segment(u32 n) -> void {
       }
     }
     if(o.flags & Op::Last) {
-      if(mayHalt && !(o.flags & Op::Delay)) { i32(0); memory(i32_load8_u, place(rsp.status.halted)); op(if_); op(Void); open.push_back(0); halt(o); end(); }
+      if(mayHalt && !(o.flags & Op::Delay)) { i32(0); memory(i32_load8_u, place(rsp.status.halted)); rarely(if_); op(Void); open.push_back(0); halt(o); end(); }
       mayHalt = false;
     }
   }
@@ -1191,7 +1194,7 @@ auto RspWriter::region(u32 first, u32 last, bool root) -> void {
   regions.pop_back();
 }
 
-auto RspWriter::write() -> Bytes {
+auto RspWriter::write() -> Code {
   //jumps back make loops; those that overlap are made to lie within each other
   std::map<u32, u32> ends;
   for(u32 n = 0; n < blocks.size(); n++) for(auto& link : blocks[n]->links) {
@@ -1216,7 +1219,7 @@ auto RspWriter::write() -> Bytes {
   end();
   i32(0); get(Left); memory(i32_store, place(rsp.recompiler.left));
   get(code); op(end_);
-  return body(locals, b);
+  return assemble(locals, b, hints);
 }
 
 //what generated code calls

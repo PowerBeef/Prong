@@ -678,16 +678,21 @@ void Renderer::draw_shaded_primitive(TriangleSetup &setup, const AttributeSetup 
 	stream.derived_setup.add(build_derived_attributes(attr));
 	stream.scissor_setup.add(stream.scissor_state);
 
-	deduce_static_texture_state(setup.tile & 7, setup.tile >> 3);
-	deduce_noise_state();
+	if (last.tile != setup.tile)
+	{
+		deduce_static_texture_state(setup.tile & 7, setup.tile >> 3);
+		deduce_noise_state();
 
-	InstanceIndices indices = {};
-	indices.static_index = stream.static_raster_state_cache.add(normalize_static_state(stream.static_raster_state));
-	indices.depth_blend_index = stream.depth_blend_state_cache.add(stream.depth_blend_state);
-	indices.tile_instance_index = uint8_t(stream.tmem_upload_infos.size());
-	for (unsigned i = 0; i < 8; i++)
-		indices.tile_indices[i] = stream.tile_info_state_cache.add(tiles[i]);
-	stream.state_indices.add(indices);
+		InstanceIndices indices = {};
+		indices.static_index = stream.static_raster_state_cache.add(normalize_static_state(stream.static_raster_state));
+		indices.depth_blend_index = stream.depth_blend_state_cache.add(stream.depth_blend_state);
+		indices.tile_instance_index = uint8_t(stream.tmem_upload_infos.size());
+		for (unsigned i = 0; i < 8; i++)
+			indices.tile_indices[i] = stream.tile_info_state_cache.add(tiles[i]);
+		last.indices = indices;
+		last.tile = setup.tile;
+	}
+	stream.state_indices.add(last.indices);
 
 	fb.color_write_pending = true;
 	if (stream.depth_blend_state.flags & DEPTH_BLEND_DEPTH_UPDATE_BIT)
@@ -757,6 +762,7 @@ bool Renderer::need_flush() const
 
 void Renderer::reset_context()
 {
+	last.tile = -1;
 	stream.scissor_setup.reset();
 	stream.static_raster_state_cache.reset();
 	stream.depth_blend_state_cache.reset();

@@ -91,7 +91,7 @@ struct Recompiler {
 
   bool enabled = false;
   u32 threshold = 16;            //runs of a block before its program is translated, 0 for never
-  Program programs[64];
+  std::array<Program, 64>& programs = *new std::array<Program, 64>;
   Program* program = nullptr;    //of what is in IMEM now
   Program* recent = nullptr;     //the last one
   u64 programUses = 0;

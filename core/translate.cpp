@@ -260,6 +260,80 @@ auto CPU::Recompiler::assist(u32 n, u32 taken) -> u32 {
   return 0;
 }
 
+//Whether memory is as it nearly always is. Then the ways below may go straight to it.
+static auto memoryIsPlain() -> bool { return rdram.mapIdentity && !system.homebrewMode && !mi.io.ebusTestMode; }
+
+//Writes a line of the data cache back. Returns whether it did: it doesn't if the code at work might be in that memory.
+inline auto CPU::Recompiler::putBack(DataCache::Line& line) -> bool {
+  u32 to = line.tagKey & ~0xfffu | line.index; auto words = line.data();
+  if(unlikely(to >= rdram.ram.size || to >> SectionShift == activeSection)) return false;
+  invalidateRange(to, 16);
+  rdram.ram.touchWrite(to);
+  _mm_store_si128((v128*)(rdram.ram.data + to), _mm_load_si128((const v128*)words)); rdram.hidden.updateWords4(to, words);
+  self.profile.dcacheWritebacks++; self.ipu.budget -= 40 * 2;
+  return true;
+}
+
+//Brings the line of an address in ordinary cached memory into the data cache, as DataCache::read() does. Returns whether
+//it did: everything out of the ordinary is left to assist(). `low` has the bits that must be zero for the alignment.
+auto CPU::Recompiler::bring(u64 vaddr, u32 low) -> u32 {
+  u32 address = (u32)vaddr - 0x8000'0000u;
+  if(unlikely((s64)(s32)vaddr != (s64)vaddr || address >= rdram.ram.size || address & low || !memoryIsPlain())) return 0;
+  auto& line = self.dcache.lines[address >> 4 & 511];
+  if(line.valid() && line.dirty && !putBack(line)) return 0;
+  rdram.ram.touchRead(address);
+  _mm_store_si128((v128*)line.data(), _mm_load_si128((const v128*)(rdram.ram.data + (address & ~15))));
+  line.dirty = 0; line.tagKey = address & ~0xfffu; line.setValid(true);
+  self.profile.dcacheMisses++;
+  self.ipu.budget -= (40 - 1) * 2;  //beyond what a hit takes
+  return 1;
+}
+
+//Instructions that are too long to write out but don't need all that assist() sets up: cache commands, reads of control
+//registers, and loads and stores of parts of a word. Returns whether it was done.
+auto CPU::Recompiler::shortly(u32 n, u64 vaddr) -> u32 {
+  u32 i = active->ops[n].instruction, op = i >> 26; auto& rt = self.ipu.r[i >> 16 & 31];
+  if(op == 0x10) {
+    u32 rd = i >> 11 & 31; if(rd == 9 || rd == 1) return 0;  //these depend on the clock
+    rt.u64 = s32(self.getControlRegister(rd)); self.ipu.r[0].u64 = 0;
+    return 1;
+  }
+  u32 address = (u32)vaddr - 0x8000'0000u;
+  if((s64)(s32)vaddr != (s64)vaddr || address >= rdram.ram.size || !memoryIsPlain()) return 0;
+  auto& data = self.dcache.lines[address >> 4 & 511]; bool hit = data.hit(address);
+  if(op != 0x2f) {
+    if(!hit && !bring(vaddr & ~7ull, 0)) return 0;
+    auto& rs = self.ipu.r[i >> 21 & 31]; s16 imm = i;
+    switch(op) {
+    case 0x1a: self.LDL(rt, rs, imm); break;
+    case 0x1b: self.LDR(rt, rs, imm); break;
+    case 0x22: self.LWL(rt, rs, imm); break;
+    case 0x26: self.LWR(rt, rs, imm); break;
+    case 0x2a: self.SWL(rt, rs, imm); break;
+    case 0x2c: self.SDL(rt, rs, imm); break;
+    case 0x2d: self.SDR(rt, rs, imm); break;
+    case 0x2e: self.SWR(rt, rs, imm); break;
+    }
+    self.ipu.r[0].u64 = 0;
+    return 1;
+  }
+  if(address & 3) return 0;  //an exception
+  auto& code = self.icache.line(vaddr);
+  switch(i >> 16 & 31) {  //as in CPU::CACHE()
+  case 0x00: code.tagKey = address & ~0xfffu; return 1;
+  case 0x10: if(code.hit(address)) code.setValid(false); return 1;
+  case 0x01: {
+    bool valid = data.valid(); if(valid && data.dirty && !putBack(data)) return 0;
+    if(valid) data.tagKey = address & ~0xfffu;
+    data.setValid(false); return 1;
+  }
+  case 0x11: if(hit) data.setValid(false); return 1;
+  case 0x15: if(hit) { if(data.dirty && !putBack(data)) return 0; data.setValid(false); } return 1;
+  case 0x19: if(hit && data.dirty) { if(!putBack(data)) return 0; data.dirty = 0; } return 1;
+  }
+  return 0;
+}
+
 // ---- finding blocks ----
 
 //Memory may hold anything now. Windows stay known: they are compared with memory before they are used again.
@@ -531,7 +605,7 @@ namespace {
 using namespace wasm;
 
 //Functions of the core that generated code may call, in the order of the imports.
-enum Import : u32 { Assist, AssistDelay, FillLine, Long, FloatAny, AddS, SubS, MulS, DivS, AddD, SubD, MulD, DivD, CompareS, CompareD, Imports };
+enum Import : u32 { Assist, AssistDelay, FillLine, Long, FloatAny, AddS, SubS, MulS, DivS, AddD, SubD, MulD, DivD, CompareS, CompareD, Bring, Shortly, Imports };
 
 struct Writer {
   using R = CPU::Recompiler; using Op = R::Op;
@@ -553,6 +627,9 @@ struct Writer {
   Writer(R::Window& window) : window(window) { for(auto& s : slot) s = -1; }
 
   auto op(u8 v) -> void { b.push_back(v); }
+  Hints hints;
+  auto rarely(u8 v) -> void { hints.push_back({(u32)b.size(), 0}); op(v); }   //a branch that is hardly ever taken
+  auto mostly(u8 v) -> void { hints.push_back({(u32)b.size(), 1}); op(v); }   //and one that nearly always is
   auto local(u8 type) -> u32 { locals.push_back(type); return locals.size() + 1; }
   auto get(u32 l) -> void { op(0x20); leb(b, l); }
   auto set(u32 l) -> void { op(0x21); leb(b, l); }
@@ -560,13 +637,13 @@ struct Writer {
   auto i32(s32 v) -> void { op(0x41); sleb(b, v); }
   auto i64(s64 v) -> void { op(0x42); sleb(b, v); }
   auto memory(u8 o, u32 offset) -> void { op(o); op(0); leb(b, offset); }
-  auto base() -> void { get(0); }
-  template<typename T> static auto at(T& field) -> u32 { return (u8*)&field - (u8*)&cpu.ipu.r[0]; }
+  auto base() -> void { i32(0); }  //all of the core is at a fixed address
+  template<typename T> static auto at(T& field) -> u32 { return (u32)(uintptr_t)&field; }
   template<typename T> static auto fixedAt(T& field) -> u32 { return (u32)(uintptr_t)&field; }
 
   auto has(u32 index) -> bool { for(auto part : parts) if(part->index == index) return true; return false; }
   auto forget() -> void { for(u32 r = 0; r < Registers; r++) held[r] = small[r] = fixed[r] = false; fixed[0] = small[0] = true; value[0] = 0; }
-  static auto offset(u32 r) -> u32 { return r * 8; }
+  static auto offset(u32 r) -> u32 { return at(cpu.ipu.r[0]) + r * 8; }
 
   //---- registers ----
   auto read(u32 r) -> void {
@@ -592,7 +669,7 @@ struct Writer {
   //---- leaving, and calling the core ----
   auto leave(R::Op const&, u32) -> void = delete;
   auto exit(u32 kind) -> void { i32(n << ExitBits | kind); op(return_); }
-  auto exitIf(u32 kind) -> void { op(if_); op(Void); exit(kind); op(end_); }
+  auto exitIf(u32 kind) -> void { rarely(if_); op(Void); exit(kind); op(end_); }
   //Leaves for code that isn't part of this function, whose address is on the stack. If time is left, onward() goes there.
   auto away(u32 kind, u32 extraDepth) -> void {
     auto& o = window.ops[n];
@@ -602,7 +679,7 @@ struct Writer {
   }
   auto onward() -> void;
   auto top() -> void { op(br); leb(b, depth - 1); }  //back to where the entry is looked at
-  auto overIf() -> void { op(br_if); leb(b, depth); }
+  auto overIf() -> void { rarely(br_if); leb(b, depth); }
   auto call(u32 f) -> void { op(call_); leb(b, f); }
   auto assist() -> void {
     i32(n);
@@ -612,7 +689,7 @@ struct Writer {
   }
   //condition for the slow way on the stack
   template<typename F, typename G> auto unless(F&& after, G&& quick) -> void {
-    op(if_); op(Void); depth++;
+    rarely(if_); op(Void); depth++;
     assist(); after();
     op(else_); quick(); op(end_); depth--;
   }
@@ -620,7 +697,7 @@ struct Writer {
   auto guard() -> void {
     u64 v = window.vaddr + n * 4; u32 p = window.address + n * 4;
     i32(0); memory(i32_load, fixedAt(cpu.icache.line(v).tagKey)); i32(p & ~0xfffu | 1); op(i32_ne);
-    op(if_); op(Void); i32(n); call(FillLine); op(end_);
+    rarely(if_); op(Void); i32(n); call(FillLine); op(end_);
   }
 
   //---- memory ----
@@ -633,26 +710,36 @@ struct Writer {
       u64 v = value[rs] + offset;
       if(v < 0xffff'ffff'8000'0000 || v >= 0xffff'ffff'a000'0000 || v & size - 1) return assist(), after();
       auto& l = cpu.dcache.lines[v >> 4 & 0x1ff];
+      op(block_); op(Void); depth++;
       i32(0); memory(i64_load, fixedAt(l.key)); i64(v & mask); op(i64_ne);
-      unless(after, [&] {
-        if(writes) i32(0), i32(1), memory(i32_store8, fixedAt(l.dirty));
-        quick([&] { i32(0); }, fixedAt(cpu.dcache.words) + ((u32)v & 0x1fff ^ (size == 1 ? 3 : size == 2 ? 2 : 0)));
-      });
+      missed([&] { i64(v); }, size, after);
+      if(writes) i32(0), i32(1), memory(i32_store8, fixedAt(l.dirty));
+      quick([&] { i32(0); }, fixedAt(cpu.dcache.words) + ((u32)v & 0x1fff ^ (size == 1 ? 3 : size == 2 ? 2 : 0)));
+      op(end_); depth--;
       return;
     }
     if(address < 0) address = local(I64);
+    op(block_); op(Void); depth++;
     read(rs); if(offset) i64(offset), op(i64_add); tee(address); i64(mask); op(i64_and);
     get(address); op(i32_wrap); i32(0x1ff0); op(i32_and);
     if(writes) { if(line < 0) line = local(I32); tee(line); }
     memory(i64_load, fixedAt(cpu.dcache.lines[0].key)); op(i64_ne);
-    unless(after, [&] {
-      if(writes) get(line), i32(1), memory(i32_store8, fixedAt(cpu.dcache.lines[0].dirty));
-      quick([&] {
-        get(address); op(i32_wrap); i32(0x2000 - size); op(i32_and);
-        if(size == 1) i32(3), op(i32_xor);
-        if(size == 2) i32(2), op(i32_xor);
-      }, fixedAt(cpu.dcache.words));
-    });
+    missed([&] { get(address); }, size, after);
+    if(writes) get(line), i32(1), memory(i32_store8, fixedAt(cpu.dcache.lines[0].dirty));
+    quick([&] {
+      get(address); op(i32_wrap); i32(0x2000 - size); op(i32_and);
+      if(size == 1) i32(3), op(i32_xor);
+      if(size == 2) i32(2), op(i32_xor);
+    }, fixedAt(cpu.dcache.words));
+    op(end_); depth--;
+  }
+  //The line isn't there: once it has been brought in, the quick way goes on. Otherwise assist() does it all.
+  template<typename F, typename G> auto missed(F&& where, u32 size, G&& after) -> void {
+    rarely(if_); op(Void); depth++;
+    where(); i32(size - 1); call(Bring); op(i32_eqz);
+    rarely(if_); op(Void); depth++;
+    assist(); after(); op(br); leb(b, 2);
+    op(end_); depth--; op(end_); depth--;
   }
   auto load(u32 rt, u32 rs, s16 offset, u32 size, u8 o) -> void {
     auto after = [&] { if(rt && slot[rt] >= 0) base(), memory(i64_load, this->offset(rt)), set(slot[rt]); };
@@ -691,9 +778,10 @@ struct Writer {
     });
   }
 
-  auto function() -> Bytes;
+  auto function() -> Code;
   auto segment(u32 from, u32 to) -> void;
   auto instruction(u32 i) -> void;
+  auto isShort(u32 i) -> bool;
   auto special(u32 i) -> void;
   auto floating(u32 i) -> void;
   auto condition(u32 i) -> s32;
@@ -802,7 +890,7 @@ auto Writer::special(u32 i) -> void {
     //a trap
     static const u8 when[] = {i64_ge_s, i64_ge_u, i64_lt_s, i64_lt_u, i64_eq, 0, i64_ne};
     read(rs); read(rt); op(when[f & 7]);
-    op(if_); op(Void); depth++; assist(); op(end_); depth--;
+    rarely(if_); op(Void); depth++; assist(); op(end_); depth--;
     return;
   }
   assist(); lost(rd);
@@ -826,6 +914,16 @@ auto Writer::floating(u32 i) -> void {
   if(format < 18 && f < 4) which = (format == 16 ? AddS : AddD) + f;
   if(format < 18 && f >= 0x30) which = format == 16 ? CompareS : CompareD;
   i32(which == FloatAny ? n : n | fd << 10 | fs << 15 | rt << 20); call(which); overIf();
+}
+
+//What Recompiler::shortly() can do.
+auto Writer::isShort(u32 i) -> bool {
+  if(!(window.key & R::Kernel) || window.key & R::Reversed) return false;
+  switch(i >> 26) {
+  case 0x10: return !(i >> 21 & 31);
+  case 0x1a: case 0x1b: case 0x2c: case 0x2d: case 0x22: case 0x26: case 0x2a: case 0x2e: case 0x2f: return true;
+  }
+  return false;
 }
 
 auto Writer::instruction(u32 i) -> void {
@@ -869,7 +967,11 @@ auto Writer::instruction(u32 i) -> void {
   case 0x3d: if(!isFloat) break; return saveFloat(rt, rs, imm, true);
   case 0x3f: if(noLong) break; return save(rt, rs, imm, 8, i64_store);
   }
-  assist();
+  if(isShort(i)) {
+    if(i >> 26 == 0x10) i64(0); else read(rs), i64(imm), op(i64_add);
+    i32(n); call(Shortly); op(i32_eqz);
+    rarely(if_); op(Void); depth++; assist(); op(end_); depth--;
+  } else assist();
   switch(i >> 26) {
   case 0x10: case 0x12: case 0x13: lost(rt); lost(i >> 11 & 31); lost(i >> 20 & 31); return;  //ares' own instructions use other fields
   case 0x18: case 0x19: case 0x1a: case 0x1b: case 0x22: case 0x26: case 0x30: case 0x34: case 0x37: case 0x38: case 0x3c: lost(rt);
@@ -892,7 +994,7 @@ auto Writer::jump(u32 target) -> void {
   if(line < 0) line = local(I32);
   u32 after = op_.before + op_.cost;
   base(); memory(i32_load, at(cpu.ipu.budget)); tee(line); i32(after); op(i32_gt_s);
-  op(if_); op(Void); depth++;
+  mostly(if_); op(Void); depth++;
   base(); get(line); i32(after - window.ops[target].before); op(i32_sub); memory(i32_store, at(cpu.ipu.budget));
   i32(number); set(1); top();
   op(end_); depth--;
@@ -905,10 +1007,10 @@ auto Writer::onward() -> void {
   if(line < 0) line = local(I32); if(address < 0) address = local(I64);
   u32 cell = local(I32);
   base(); memory(i32_load, at(cpu.ipu.budget)); get(spent); op(i32_sub); tee(spent); i32(0); op(i32_gt_s);
-  op(if_); op(Void);
+  mostly(if_); op(Void);
   get(where); i32(0x3ffc); op(i32_and); i32(3); op(i32_shl); tee(cell); memory(i32_load, field(offsetof(Jump, address))); get(where); op(i32_eq);
   get(cell); memory(i32_load, field(offsetof(Jump, key))); i32(window.key); op(i32_eq); op(i32_and);
-  op(if_); op(Void);
+  mostly(if_); op(Void);
   i32(0); get(cell); memory(i32_load, field(offsetof(Jump, window))); memory(i32_store, fixedAt(cpu.recompiler.active));
   i32(0); get(cell); memory(i32_load, field(offsetof(Jump, section))); memory(i32_store, fixedAt(cpu.recompiler.activeSection));
   base(); get(spent); get(cell); memory(i32_load, field(offsetof(Jump, before))); op(i32_add); memory(i32_store, at(cpu.ipu.budget));
@@ -971,7 +1073,7 @@ auto Writer::segment(u32 from, u32 to) -> void {
   }
 }
 
-auto Writer::function() -> Bytes {
+auto Writer::function() -> Code {
   for(auto part : parts) if(part->entered) entries.push_back(part);
   if(entries.empty()) entries.push_back(parts[0]);
   u32 count = entries.size(), number = 0;
@@ -993,7 +1095,7 @@ auto Writer::function() -> Bytes {
   op(end_); op(end_); i32(0); op(return_); op(end_);
   if(how >= 0) onward(); else i32(0);
   op(end_);
-  return wasm::body(locals, b);
+  return assemble(locals, b, hints);
 }
 
 }
@@ -1009,6 +1111,8 @@ namespace {
 //what generated code calls: how an instruction went that needed help, 0 to carry on
 auto jitAssist(u32 n) -> u32 { return cpu.recompiler.assist(n, 0); }
 auto jitAssistDelay(u32 n, u32 taken) -> u32 { return cpu.recompiler.assist(n, taken); }
+auto jitBring(u64 vaddr, u32 low) -> u32 { return cpu.recompiler.bring(vaddr, low); }
+auto jitShortly(u64 vaddr, u32 n) -> u32 { return cpu.recompiler.shortly(n, vaddr); }
 auto jitFillLine(u32 n) -> void {
   cpu.clock = cpu.jitClockTarget - cpu.ipu.budget;
   cpu.recompiler.fillLine(n); cpu.ipu.budget = cpu.jitClockTarget - cpu.clock;
@@ -1040,10 +1144,10 @@ template<typename T> auto jitCompare(u32 v) -> u32 {
   if(likely(QuickFloat::compare<T>(v >> 15 & 31, v >> 20 & 31, cpu.recompiler.active->ops[v & 1023].instruction))) return 0;
   return jitSlowFloat(v & 1023);
 }
-auto makeModule(const std::vector<Bytes>& bodies) -> Bytes {
-  static const Bytes types = {3, 0x60, 2, I32, I32, 1, I32, 0x60, 1, I32, 1, I32, 0x60, 1, I32, 0};
-  Bytes imports; for(u32 k = 0; k < Imports; k++) imports.push_back(k == AssistDelay ? 0 : k == FillLine || k == Long ? 2 : 1);
-  return module(types, imports, bodies);
+auto makeModule(const std::vector<Code>& functions) -> Bytes {
+  static const Bytes types = {4, 0x60, 2, I32, I32, 1, I32, 0x60, 1, I32, 1, I32, 0x60, 1, I32, 0, 0x60, 2, I64, I32, 1, I32};
+  Bytes imports; for(u32 k = 0; k < Imports; k++) imports.push_back(k == AssistDelay ? 0 : k == Bring || k == Shortly ? 3 : k == FillLine || k == Long ? 2 : 1);
+  return module(types, imports, functions);
 }
 }
 
@@ -1052,7 +1156,7 @@ static auto translateHelpers() -> const u32* {
     number(jitAssist), number(jitAssistDelay), number(jitFillLine), number(jitLong), number(jitFloatAny),
     number(jitArithmetic<Add, f32>), number(jitArithmetic<Sub, f32>), number(jitArithmetic<Mul, f32>), number(jitArithmetic<Div, f32>),
     number(jitArithmetic<Add, f64>), number(jitArithmetic<Sub, f64>), number(jitArithmetic<Mul, f64>), number(jitArithmetic<Div, f64>),
-    number(jitCompare<f32>), number(jitCompare<f64>),
+    number(jitCompare<f32>), number(jitCompare<f64>), number(jitBring), number(jitShortly),
   };
   return helpers;
 }
@@ -1061,29 +1165,29 @@ auto translateHelper(u32 n) -> u32 { return n < Imports ? translateHelpers()[n] 
 auto CPU::Recompiler::translateWanted() -> void {
   waited = 0;
   if(wanted.empty()) return;
-  std::vector<Bytes> bodies; std::vector<Window*> owners;
+  std::vector<Code> made; std::vector<Window*> owners;
   for(auto window : wanted) {
     window->queued = false;
     Writer writer(*window);
     for(auto& block : window->blocks) if(!block.function && block.runs) writer.parts.push_back(&block);
     if(writer.parts.empty()) continue;
-    bodies.push_back(writer.function()); owners.push_back(window);
+    made.push_back(writer.function()); owners.push_back(window);
     auto& function = window->functions.emplace_back();
     for(auto entry : writer.entries) function.entries.push_back(entry - &window->blocks[0]);
     for(auto part : writer.parts) part->runs = 0, part->entered = false;
-    translated[0] += writer.parts.size(); translated[1] += bodies.back().size(); translated[3] += writer.count;
-    codeBytes += bodies.back().size();
+    translated[0] += writer.parts.size(); translated[1] += made.back().body.size(); translated[3] += writer.count;
+    codeBytes += made.back().body.size();
   }
   wanted.clear();
-  if(bodies.empty()) return;
-  auto module = makeModule(bodies);
-  std::vector<u32> slots(bodies.size());
+  if(made.empty()) return;
+  auto module = makeModule(made);
+  std::vector<u32> slots(made.size());
   for(auto& slot : slots) if(!spare.empty()) slot = spare.back(), spare.pop_back();
   translate_install(module.data(), module.size(), slots.data(), slots.size(), translateHelpers(), Imports);
   translated[2]++; unsaved = true;
   for(u32 k = 0; k < owners.size(); k++) {
     auto& window = *owners[k]; auto& function = window.functions.back();
-    function.body = std::move(bodies[k]); function.slot = slots[k];
+    function.body = std::move(made[k].body); function.hints = std::move(made[k].hints); function.slot = slots[k];
     for(u32 e = 0; e < function.entries.size(); e++) { auto& block = window.blocks[function.entries[e]]; block.function = slots[k]; block.entry = e; }
   }
 }
@@ -1142,7 +1246,9 @@ auto CPU::Recompiler::trim() -> void {
 // What was translated is kept with the instructions it was made from. It fits this very build of the core only, since
 // addresses are written into it.
 
-static constexpr u32 KeptCode = 0x31304350;  //"PC01", the number of windows and a checksum follow
+//Functions hold addresses of the core as they are.
+static auto fixedPlace() -> u32 { return (u32)(uintptr_t)&cpu ^ (u32)(uintptr_t)&cpu.recompiler.jumps; }
+static constexpr u32 KeptCode = 0x32304350;  //"PC02", the number of windows and a checksum follow
 static auto sumOf(const u8* data, u32 size) -> u32 {
   u32 h = 2166136261; for(u32 n = 0; n + 4 <= size; n += 4) { u32 v; std::memcpy(&v, data + n, 4); h = (h ^ v) * 16777619; h ^= h >> 15; } return h;
 }
@@ -1156,18 +1262,18 @@ auto CPU::Recompiler::save(u32 limit) -> std::vector<u8> {
   std::vector<u8> out(12); u32 count = 0;
   auto put = [&](u32 v) { u8 b[4]; std::memcpy(b, &v, 4); out.insert(out.end(), b, b + 4); };
   for(auto window : all) {
-    u32 size = 32 + window->ops.size() * 4; for(auto& f : window->functions) size += 12 + f.entries.size() * 4 + f.body.size();
+    u32 size = 32 + window->ops.size() * 4; for(auto& f : window->functions) size += 18 + f.entries.size() * 4 + f.body.size() + f.hints.size();
     if(out.size() + size > limit) break;
     put(window->vaddr); put(window->vaddr >> 32); put(window->address); put(window->key); put(window->age); put(window->ops.size()); put(window->functions.size());
     for(auto& op : window->ops) put(op.instruction);
     for(auto& f : window->functions) {
-      put(f.entries.size()); put(f.body.size());
+      put(f.entries.size()); put(f.body.size()); put(f.hints.size());
       for(u32 entry : f.entries) put(entry);
-      out.insert(out.end(), f.body.begin(), f.body.end()); out.resize(out.size() + 3 & ~3);
+      for(auto part : {&f.body, &f.hints}) out.insert(out.end(), part->begin(), part->end()), out.resize(out.size() + 3 & ~3);
     }
     count++;
   }
-  u32 sum = sumOf(&out[0] + 12, out.size() - 12);
+  u32 sum = sumOf(&out[0] + 12, out.size() - 12) ^ fixedPlace();
   u32 kind = KeptCode + direct; std::memcpy(&out[0], &kind, 4); std::memcpy(&out[4], &count, 4); std::memcpy(&out[8], &sum, 4);
   unsaved = false;
   return out;
@@ -1177,10 +1283,10 @@ auto CPU::Recompiler::save(u32 limit) -> std::vector<u8> {
 auto CPU::Recompiler::load(const u8* data, u32 size) -> std::vector<u8> {
   const u8* end = data + size; bool whole = true;
   auto get = [&]() -> u32 { u32 v = 0; if(end - data < 4) whole = false; else std::memcpy(&v, data, 4), data += 4; return v; };
-  std::vector<Bytes> bodies; arriving.clear();
+  std::vector<Code> kept; arriving.clear();
   if(get() != KeptCode + direct) return {};
   u32 count = get(), sum = get();
-  if(!whole || sum != sumOf(data, end - data)) return {};
+  if(!whole || sum != (sumOf(data, end - data) ^ fixedPlace())) return {};
   for(; count && whole; count--) {
     u64 vaddr = get(); vaddr |= (u64)get() << 32; u32 address = get(), key = get(), age = get(), length = get(), functions = get();
     if(!whole || !length || length > SectionWords || address >= rdram.ram.size || functions > SectionWords || end - data < length * 4) break;
@@ -1188,19 +1294,21 @@ auto CPU::Recompiler::load(const u8* data, u32 size) -> std::vector<u8> {
     auto window = plan(vaddr, address, key, words.data());
     bool fits = window->ops.size() == length;
     for(u32 f = 0; f < functions && whole; f++) {
-      u32 entries = get(), bytes = get(); if(!whole || entries > SectionWords || end - data < entries * 4 || end - data - entries * 4 < bytes) { whole = false; break; }
+      u32 entries = get(), bytes = get(), hints = get(); if(!whole || entries > SectionWords || (u64)entries * 4 + bytes + hints > end - data) { whole = false; break; }
       Function function;
       for(u32 e = 0; e < entries; e++) { function.entries.push_back(get()); if(function.entries.back() >= window->blocks.size()) fits = false; }
       function.body.assign(data, data + bytes); data += min<u32>(bytes + 3 & ~3, end - data);
+      if(end - data < hints) { whole = false; break; }
+      function.hints.assign(data, data + hints); data += min<u32>(hints + 3 & ~3, end - data);
       window->functions.push_back(std::move(function));
     }
     if(!whole || !fits) continue;
     window->age = age + 1;
-    for(auto& f : window->functions) { arriving.push_back({window.get(), (u32)(&f - &window->functions[0])}); bodies.push_back(f.body); codeBytes += f.body.size(); }
+    for(auto& f : window->functions) { arriving.push_back({window.get(), (u32)(&f - &window->functions[0])}); kept.push_back({f.body, f.hints}); codeBytes += f.body.size(); }
     opCount += length;
     windows[name(vaddr, address, key)].push_back(std::move(window));
   }
-  return bodies.empty() ? Bytes{} : makeModule(bodies);
+  return kept.empty() ? Bytes{} : makeModule(kept);
 }
 
 //Functions that the browser would not take are not kept any longer.
@@ -1232,7 +1340,8 @@ extern "C" __attribute__((used, visibility("default"))) u32 web_trial(const u32*
     case 0: return (s32)(random() % 16) - 8;
     case 1: case 2: return (s32)random();
     case 3: return (u64)random() << 32 | random();
-    default: return (s32)(0x8030'0000 + (random() & 0x1ff8) + (random() % 8 ? 0 : random() & 7));
+    //mostly the same 8 KB, but also other addresses that share their lines of the data cache
+    default: return (s32)(0x8030'0000 + (random() & 0x1ff8) + (random() % 4 ? 0 : (random() & 3) << 13) + (random() % 8 ? 0 : random() & 7));
     }
   };
   auto real = [&]() -> u64 {
@@ -1255,10 +1364,12 @@ extern "C" __attribute__((used, visibility("default"))) u32 web_trial(const u32*
   cpu.fpu.csr.roundMode = random() % 8 ? 0 : random() & 3; cpu.fpu.csr.flushSubnormals = random() & 1;
   cpu.fpu.csr.enable.data = random() % 4 ? 0 : random() & 0x3d; cpu.fpu.csr.compare = random() & 1;
   auto memory = (u32*)rdram.ram.data;
-  for(u32 n = 0; n < 0x2400; n += 4) memory[0x30'0000 + n - 0x200 >> 2] = random();
+  for(u32 n = 0; n < 0x8400; n += 4) memory[0x30'0000 + n - 0x200 >> 2] = random();
   for(u32 n = 0; n < 1024; n++) memory[0x20'0000 + n * 4 >> 2] = n < count ? code[n] : 0;
   for(u32 n : range(64)) memory[n * 4 >> 2] = memory[0x180 + n * 4 >> 2] = 0;
   for(u32 n = 0; n < 48; n++) { u32 a = 0x8030'0000 + (random() & 0x1ff0); cpu.dcache.read<Word>((s32)a, a & 0x1fff'ffff); if(random() & 1) cpu.dcache.write<Word>((s32)a, a & 0x1fff'ffff, random()); }
+  //sometimes a part of the code itself is there, and changes once that line goes back to memory
+  if(random() % 4 == 0) { u32 a = 0x8020'0000 + (random() % count * 4 & ~15); cpu.dcache.read<Word>((s32)a, a & 0x1fff'ffff); cpu.dcache.write<Word>((s32)a, a & 0x1fff'ffff, 0x2408'0000 | random() & 0xffff); }
   cpu.pipeline.setPc((s32)0x8020'0000);
   cpu.clock = 0; cpu.countClock = 0; cpu.jitClockTarget = 200 + random() % 3000;
   recompiler.threshold = 0; recompiler.onward = false;
@@ -1282,6 +1393,7 @@ extern "C" __attribute__((used, visibility("default"))) u32 web_trial(const u32*
   for(auto& line : cpu.dcache.lines) mix(line.key), mix(line.tagKey), mix(!!line.dirty);
   for(auto& line : cpu.icache.lines) mix(line.tagKey);
   for(auto& words : cpu.dcache.words) for(u32 w : words) mix(w);
-  for(u32 n = 0; n < 0x2400; n += 4) mix(memory[0x30'0000 + n - 0x200 >> 2]);
+  for(u32 n = 0; n < 0x8400; n += 4) mix(memory[0x30'0000 + n - 0x200 >> 2]);
+  for(u32 n = 0; n < count; n++) mix(memory[0x20'0000 + n * 4 >> 2]);
   return h ^ h >> 32;
 }

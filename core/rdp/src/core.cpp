@@ -135,7 +135,10 @@ auto Vulkan::render() -> bool {
   u32& queueOffset = gpu->queueOffset;
   if(queueSize + length >= 0x8000) return true;
 
-  if(!command.source) {
+  if(!command.source && rdram.mapIdentity && !system.homebrewMode && end <= rdram.ram.size) {
+    for(u32 page = current & ~(RDRAM::Writable::PageSize - 1); page < end; page += RDRAM::Writable::PageSize) rdram.ram.touchRead(page);
+    std::memcpy(buffer + queueSize * 2, rdram.ram.data + current, length * 8); queueSize += length;
+  } else if(!command.source) {
     do {
       buffer[queueSize * 2 + 0] = rdram.ram.read<Word>(current, RBusDevice::DP_DMA); current += 4;
       buffer[queueSize * 2 + 1] = rdram.ram.read<Word>(current, RBusDevice::DP_DMA); current += 4;

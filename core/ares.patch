@@ -156,10 +156,10 @@ index 5a4f9e8..8a96cdd 100644
    VFS::Pak pak;
    b1 pakDetectLatched;
 diff --git a/ares/n64/cpu/cpu.cpp b/ares/n64/cpu/cpu.cpp
-index 41964d4..1e71a01 100644
+index 41964d4..8d96d33 100644
 --- a/ares/n64/cpu/cpu.cpp
 +++ b/ares/n64/cpu/cpu.cpp
-@@ -1,9 +1,24 @@
+@@ -1,9 +1,29 @@
  #include <n64/n64.hpp>
 +#if defined(ARCHITECTURE_WASM)
 +#include <emscripten.h>
@@ -171,6 +171,11 @@ index 41964d4..1e71a01 100644
  
  namespace ares::Nintendo64 {
  
++#if defined(ARCHITECTURE_WASM)
++//At the lowest addresses, together with the RSP (web/build.sh links the two first): a phone's processor reaches what is
++//there with one instruction, and a browser leaves out its checks.
++__attribute__((section(".rodata_low")))
++#endif
  CPU cpu;
 +#if defined(BLOCK_TRACE)
 +u32 blockTrace[1 << 22][4]; u32 blockTraceLength = 0;
@@ -184,7 +189,7 @@ index 41964d4..1e71a01 100644
  #include "context.cpp"
  #include "dcache.cpp"
  #include "tlb.cpp"
-@@ -16,9 +31,13 @@ CPU cpu;
+@@ -16,9 +36,13 @@ CPU cpu;
  #include "interpreter-scc.cpp"
  #include "interpreter-fpu.cpp"
  #include "interpreter-cop2.cpp"
@@ -198,7 +203,7 @@ index 41964d4..1e71a01 100644
  #include "debugger.cpp"
  #include "serialization.cpp"
  #include "disassembler.cpp"
-@@ -80,7 +99,8 @@ auto CPU::flushCount() -> void {
+@@ -80,7 +104,8 @@ auto CPU::flushCount() -> void {
    stepCount(clocks);
  }
  
@@ -208,7 +213,7 @@ index 41964d4..1e71a01 100644
    auto clocks = Thread::clock;
    auto counted = countClock;
    Thread::clock = 0;
-@@ -133,7 +153,7 @@ auto CPU::interruptPoll() -> void {
+@@ -133,7 +158,7 @@ auto CPU::interruptPoll() -> void {
    }
  }
  
@@ -217,7 +222,7 @@ index 41964d4..1e71a01 100644
    if(auto interrupts = scc.cause.interruptPending & scc.status.interruptMask) {
      if(scc.status.interruptEnable && !scc.status.exceptionLevel && !scc.status.errorLevel) {
        debugger.interrupt(scc.cause.interruptPending);
-@@ -162,18 +182,34 @@ auto CPU::instruction() -> bool {
+@@ -162,18 +187,34 @@ auto CPU::instruction() -> bool {
      auto block = recompiler.block(ipu.pc, access.paddr);
      if(block) {
        if(Thread::clock >= jitClockTarget) {
@@ -256,7 +261,7 @@ index 41964d4..1e71a01 100644
    auto data = fetch(access);
    if (!data) return true;
    pipeline.begin();
-@@ -185,6 +221,7 @@ auto CPU::instruction() -> bool {
+@@ -185,6 +226,7 @@ auto CPU::instruction() -> bool {
  }
  
  auto CPU::instructionPrologue(u64 address, u32 instruction) -> void {
@@ -264,7 +269,7 @@ index 41964d4..1e71a01 100644
    debugger.instruction(address, instruction);
  }
  
-@@ -213,6 +250,7 @@ auto CPU::power(bool reset) -> void {
+@@ -213,6 +255,7 @@ auto CPU::power(bool reset) -> void {
    icache.power(reset);
    dcache.power(reset);
    for(auto& entry : tlb.entry) entry = {}, entry.synchronize();
@@ -272,7 +277,7 @@ index 41964d4..1e71a01 100644
    tlb.physicalAddress = 0;
    for(auto& r : ipu.r) r.u64 = 0;
    ipu.lo.u64 = 0;
-@@ -228,8 +266,10 @@ auto CPU::power(bool reset) -> void {
+@@ -228,8 +271,10 @@ auto CPU::power(bool reset) -> void {
    context.setMode();
  
    if constexpr(Accuracy::CPU::Recompiler) {
@@ -284,7 +289,7 @@ index 41964d4..1e71a01 100644
    }
  }
 diff --git a/ares/n64/cpu/cpu.hpp b/ares/n64/cpu/cpu.hpp
-index b51000d..60385aa 100644
+index b51000d..2e64eb4 100644
 --- a/ares/n64/cpu/cpu.hpp
 +++ b/ares/n64/cpu/cpu.hpp
 @@ -1,5 +1,9 @@
@@ -297,6 +302,15 @@ index b51000d..60385aa 100644
  struct CPU : Thread {
    Node::Object node;
  
+@@ -225,7 +229,7 @@ struct CPU : Thread {
+       u16  index;
+       u32  words[8];
+     } lines[512];
+-  } icache{*this};
++  };
+ 
+   //dcache.cpp
+   struct DataCache {
 @@ -233,7 +237,8 @@ struct CPU : Thread {
      struct Line;
      auto line(u64 vaddr) -> Line&;
@@ -317,7 +331,7 @@ index b51000d..60385aa 100644
        }
  
        auto hit(u32 paddr) const -> bool;
-@@ -253,6 +261,18 @@ struct CPU : Thread {
+@@ -253,6 +261,19 @@ struct CPU : Thread {
        template<u32 Size> auto read(u32 paddr) const -> u64;
        template<u32 Size> auto write(u32 paddr, u64 data) -> void;
  
@@ -330,21 +344,24 @@ index b51000d..60385aa 100644
 +      static constexpr u64 NoKey = 0x800;
 +      static inline u64 fillPc, dirtyPc;  //only for messages to developers
 +      auto data() const -> u32* { return cpu.dcache.words[this - cpu.dcache.lines]; }
-+    } lines[512];
-+    u32 words[512][4];
++    };
++    alignas(4096) Line lines[512];
++    alignas(4096) u32 words[512][4];
 +      #else
        u32  tagKey;
        u16  dirty;
        u16  index;
-@@ -264,6 +284,7 @@ struct CPU : Thread {
+@@ -264,7 +285,8 @@ struct CPU : Thread {
          u32 words[4];
        };
      } lines[512];
+-  } dcache{*this};
 +      #endif
-   } dcache{*this};
++  };
  
    //tlb.cpp: Translation Lookaside Buffer
-@@ -299,6 +320,11 @@ struct CPU : Thread {
+   struct TLB {
+@@ -299,6 +321,11 @@ struct CPU : Thread {
      auto store(u64 vaddr, bool noExceptions = false) -> PhysAccess;
      auto store(u64 vaddr, const Entry& entry, bool noExceptions = false) -> maybe<PhysAccess>;
  
@@ -356,7 +373,16 @@ index b51000d..60385aa 100644
      struct TlbCache { ;
        static constexpr int entries = 4;
  
-@@ -371,6 +397,7 @@ struct CPU : Thread {
+@@ -329,7 +356,7 @@ struct CPU : Thread {
+     } tlbCache;
+ 
+     u32 physicalAddress;
+-  } tlb{*this};
++  };
+ 
+   //memory.cpp
+   auto kernelSegment32(u32 vaddr) const -> Context::Segment;
+@@ -371,6 +398,7 @@ struct CPU : Thread {
    auto emuxException(u8 kind) -> void;
  
    template <u32 Size> auto readDebug(u64 vaddr) -> u64;
@@ -364,7 +390,7 @@ index b51000d..60385aa 100644
    template <u32 Size> auto writeDebug(u64 vaddr, u64 data) -> bool;
  
    //serialization.cpp
-@@ -452,6 +479,12 @@ struct CPU : Thread {
+@@ -452,6 +480,12 @@ struct CPU : Thread {
      r64 lo;
      r64 hi;
      u64 pc;  //program counter
@@ -377,7 +403,7 @@ index b51000d..60385aa 100644
    } ipu;
  
    //algorithms.cpp
-@@ -972,6 +1005,9 @@ struct CPU : Thread {
+@@ -972,6 +1006,9 @@ struct CPU : Thread {
    auto COP3() -> void;
    auto INVALID() -> void;
  
@@ -387,7 +413,7 @@ index b51000d..60385aa 100644
    //recompiler.cpp, recompiler-fpu.cpp, recompiler-ipu.cpp
    struct Recompiler : recompiler::generic {
      CPU& self;
-@@ -1250,6 +1286,7 @@ struct CPU : Thread {
+@@ -1250,6 +1287,7 @@ struct CPU : Thread {
      std::vector<Section*> sections;
      std::vector<u8> sectionDirty;
    } recompiler{*this};
@@ -395,6 +421,18 @@ index b51000d..60385aa 100644
    s64 jitClockTarget = 0;
    s64 countClock = 0;
  
+@@ -1320,6 +1358,11 @@ struct CPU : Thread {
+     n64 excMask;
+   } emuxState;
+ 
++  //The large ones come last: what translated code uses all the time then stays within reach of a single instruction.
++  TLB tlb{*this};
++  InstructionCache icache{*this};
++  DataCache dcache{*this};
++
+   auto XDETECT(r64& rd, u64 code) -> void;
+   auto XLOG(cr64& rd, cr64& rt, u64 code) -> void;
+   auto XHEXDUMP(cr64& rd, cr64& rt) -> void;
 diff --git a/ares/n64/cpu/dcache.cpp b/ares/n64/cpu/dcache.cpp
 index 4de28e0..4161eba 100644
 --- a/ares/n64/cpu/dcache.cpp
@@ -1115,6 +1153,19 @@ index 5119ee9..3084c90 100644
    const u32 DefaultWriteCycles = 0;  //not implemented until we implement the CPU write queue
  
    template<u32 Size>
+diff --git a/ares/n64/mi/mi.hpp b/ares/n64/mi/mi.hpp
+index 10c613b..4188b3c 100644
+--- a/ares/n64/mi/mi.hpp
++++ b/ares/n64/mi/mi.hpp
+@@ -41,7 +41,7 @@ struct MI : Memory::RCP<MI> {
+   //serialization.cpp
+   auto serialize(serializer&) -> void;
+ 
+-private:
++public:
+   struct Interrupt {
+     b1 line = 1;
+     b1 mask;
 diff --git a/ares/n64/n64.hpp b/ares/n64/n64.hpp
 index e493fa3..abc1c6e 100644
 --- a/ares/n64/n64.hpp
@@ -1319,10 +1370,10 @@ index d49cbd6..c50f248 100644
          u64 data = imem.read<Dual>(dma.current.pbusAddress);
          rdram.ram.write<Dual>(dma.current.dramAddress, data, RBusDevice::SP_DMA);
 diff --git a/ares/n64/rsp/rsp.cpp b/ares/n64/rsp/rsp.cpp
-index b743688..e066db0 100644
+index b743688..76b88fd 100644
 --- a/ares/n64/rsp/rsp.cpp
 +++ b/ares/n64/rsp/rsp.cpp
-@@ -1,4 +1,9 @@
+@@ -1,7 +1,15 @@
  #include <n64/n64.hpp>
 +#if defined(__EMSCRIPTEN__)
 +#include <map>
@@ -1332,7 +1383,13 @@ index b743688..e066db0 100644
  
  namespace ares::Nintendo64 {
  
-@@ -10,7 +15,11 @@ RSP rsp;
++#if defined(ARCHITECTURE_WASM)
++__attribute__((section(".rodata_low")))  //see cpu.cpp
++#endif
+ RSP rsp;
+ #include "decoder.cpp"
+ #include "dma.cpp"
+@@ -10,7 +18,11 @@ RSP rsp;
  #include "interpreter-ipu.cpp"
  #include "interpreter-scc.cpp"
  #include "interpreter-vpu.cpp"
@@ -1344,7 +1401,7 @@ index b743688..e066db0 100644
  #include "debugger.cpp"
  #include "serialization.cpp"
  #include "disassembler.cpp"
-@@ -30,15 +39,23 @@ auto RSP::unload() -> void {
+@@ -30,15 +42,23 @@ auto RSP::unload() -> void {
    node.reset();
  }
  
@@ -1372,7 +1429,7 @@ index b743688..e066db0 100644
        instruction();
      }
  
-@@ -46,11 +63,24 @@ auto RSP::main() -> void {
+@@ -46,11 +66,24 @@ auto RSP::main() -> void {
    }
  }
  
@@ -1399,7 +1456,7 @@ index b743688..e066db0 100644
      pipeline.dblIssueCount = 0;
      u32 instruction = imem.read<Word>(ipu.pc);
      instructionPrologue(instruction);
-@@ -165,8 +195,10 @@ auto RSP::power(bool reset) -> void {
+@@ -165,8 +198,10 @@ auto RSP::power(bool reset) -> void {
    }
  
    if constexpr(Accuracy::RSP::Recompiler) {
@@ -1411,9 +1468,18 @@ index b743688..e066db0 100644
    }
  
 diff --git a/ares/n64/rsp/rsp.hpp b/ares/n64/rsp/rsp.hpp
-index 3f05ea5..b43a379 100644
+index 3f05ea5..f23d893 100644
 --- a/ares/n64/rsp/rsp.hpp
 +++ b/ares/n64/rsp/rsp.hpp
+@@ -107,7 +107,7 @@ struct RSP : Thread, Memory::RCP<RSP> {
+       i32 instructionCountdown = 0;
+       u32 traceStartCycle = 0;
+     } tracer;
+-  } debugger;
++  };
+ 
+   //rsp.cpp
+   auto load(Node::Object) -> void;
 @@ -116,6 +116,7 @@ struct RSP : Thread, Memory::RCP<RSP> {
    auto main() -> void;
  
@@ -1468,6 +1534,14 @@ index 3f05ea5..b43a379 100644
  
    struct Disassembler {
      RSP& self;
+@@ -753,6 +772,7 @@ struct RSP : Thread, Memory::RCP<RSP> {
+     u32 address;
+     u32 instruction;
+   } disassembler{*this};
++  Debugger& debugger = *new Debugger;  //elsewhere, since it is large
+ };
+ 
+ extern RSP rsp;
 diff --git a/ares/n64/system/system.cpp b/ares/n64/system/system.cpp
 index 25b26ef..1d45ff1 100644
 --- a/ares/n64/system/system.cpp
