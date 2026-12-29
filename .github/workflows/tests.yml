@@ -1,4 +1,5 @@
 # Every push: the page belongs to its sources, the core and the page pass their tests on a software graphics card.
+# On main, a version that is not out yet is then released, with the page as a file to download.
 # Every night: the core is built from source and has to come out as the one in the repository, byte for byte.
 # Only the built-in game and public domain test programs are used, never a commercial game.
 name: Tests
@@ -12,7 +13,7 @@ permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }} # a release is never stopped halfway
 
 jobs:
   core:
@@ -67,6 +68,20 @@ jobs:
           echo "VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" >> "$GITHUB_ENV"
           echo "CHROME=$(test/software-gpu.sh)" >> "$GITHUB_ENV"
       - run: npm test -- ${{ matrix.tests }}
+
+  release:
+    name: Release
+    needs: [core, page]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github/release.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   from-source:
     name: The core from source

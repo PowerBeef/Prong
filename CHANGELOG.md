@@ -1,0 +1,32 @@
+# What is new
+
+A version is released by itself once its part below is written and it has passed the tests. See "Release it" in the [README](README.md).
+
+## 1.4.0
+
+- Faster in heavy games. On the test computer a picture takes about 40 % less time in Rogue Squadron and Killer Instinct Gold, 30 % less in Super Smash Bros. and 20 % less in Perfect Dark. Not measured on phones yet.
+- Closing the window while a room is still being looked for no longer brings it back.
+
+## 1.3.0
+
+- Games start with much shorter stops and take less work to run.
+- The next start of a game is quicker, because Prong keeps what it has translated.
+- Bumper Stars no longer freezes.
+
+## 1.2.0
+
+- Less work for every picture, and shorter stops when a scene starts.
+- The console's timing is closer to the real one.
+- Time that is lost during a long stop is made up for.
+
+## 1.1.0
+
+- Prong recovers by itself when the graphics or the engine stop, and offers the last kept moment.
+- A damaged save never replaces a good one.
+- Once opened, Prong also opens without a connection.
+- Settings show how Prong runs on your device, with a one-minute check.
+- A room tells you when two players have different versions.
+
+## 1.0.0
+
+- The first version.

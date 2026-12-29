@@ -1,5 +1,6 @@
 // Packs the page again and compares it with the one in the repository: dist/, docs/ and app/build.json have to belong to
 // the sources next to them. Compressed parts are compared by what is in them, since every zlib packs a little differently.
+// The version also needs its part in CHANGELOG.md, for the release that GitHub makes of it.
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
@@ -22,4 +23,11 @@ try {
 const stale = files.filter((f, i) => unzipped(before[i]) != unzipped(after[i]));
 for (const f of stale) console.log('FAIL', f, 'is not what the sources make. Run: npm run build');
 if (!stale.length) console.log('ok   the page belongs to its sources, build', JSON.parse(before[0]).page);
-process.exit(stale.length ? 1 : 0);
+let news = '';
+try {
+  news = execFileSync(path.join(root, '.github/release.sh'), ['--notes'], { encoding: 'utf8' });
+} catch (error) {
+  console.log('FAIL', String(error.stdout || error).trim());
+}
+if (news) console.log('ok   CHANGELOG.md says what is new in this version');
+process.exit(stale.length || !news ? 1 : 0);

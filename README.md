@@ -83,11 +83,11 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 
 | Test | What it looks after |
 |---|---|
-| `lint`, `packed` | Unused and undefined names. `dist/` and `docs/` belong to their sources |
+| `lint`, `packed` | Unused and undefined names. `dist/` and `docs/` belong to their sources, and `CHANGELOG.md` knows the version |
 | `core/check` | The one-minute check: the console's memory at six points, and the work a field takes. It fails when a count grows by more than 5 % |
 | `pace` | The right number of the console's fields at every refresh of the display, and making up for delays |
 | `core/programs` | 170 processor programs by PeterLemon, by the PASS and FAIL on their screens. `programs.json` lists what doesn't pass yet |
-| `core/translate` | Interpreted and translated code do the same: 20,000 random pieces of code, and a game played five ways |
+| `core/translate` | Interpreted and translated code do the same: 20,000 random pieces of code, 10,000 random programs for the RSP, and a game played five ways |
 | `core/state`, `rollback`, `ports`, `lost` | Kept moments, going back in time, controllers, a graphics device that goes away |
 | `failures` | Broken graphics, engines, moments and storage. Nothing good may be lost |
 | `builds` | Names of builds, the report, rooms with two versions |
@@ -98,6 +98,16 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 After a change that is meant to change them, `core/check` and `core/programs` write new values with `--write`. Set `CHROME` to use another browser. On a computer without a graphics card, `VK_DRIVER_FILES` can point to a software Vulkan driver, and `test/software-gpu.sh` makes a browser that uses it.
 
 The core tests need Node 24 with `--experimental-wasm-jspi` for the way that phones with a recent browser take; `npm test` sees to that.
+
+## Release it
+
+GitHub makes the releases. To bring out a new version:
+
+1. Raise the version: `npm version 1.5.0 --no-git-tag-version`.
+2. Write what is new under a heading with that version in `CHANGELOG.md`. `.github/release.sh --notes` shows what the release will say.
+3. Run `npm run build` and push to `main`.
+
+Once the tests have passed, the version is released with `dist/prong.html`, and the download link at the top leads to it. A push that leaves the version as it is only updates the website.
 
 ## How the console's code runs
 
