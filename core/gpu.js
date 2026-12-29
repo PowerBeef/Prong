@@ -1,3 +1,105 @@
+// The program that draws does everything the console's graphics chip can. Phones pay for that at every pixel, even where a game
+// uses little of it: the whole program takes up all registers of a Snapdragon's GPU. So smaller versions are compiled in the
+// background, each for what some passes can need at all (USED_... in web_buffers.h). One that can do more than that draws the
+// same picture, down to the bit, so any that fits is used until the right one is ready.
+class Drawing {
+  constructor(device, descriptor, full, exact) {
+    this.device = device;
+    this.descriptor = descriptor;
+    this.exact = exact; // for tests: every pass waits for its own version
+    this.full = { raster: ~0, blend: ~0, textures: ~0, target: ~0, size: Infinity, pipeline: full };
+    this.known = new Map();
+    this.ready = 0;
+    this.turn = 0;
+    this.last = null;
+    this.busy = false;
+    this.failed = 0;
+  }
+  // raster, blend and textures are sets of bits, target is the format of the picture. work: how many 8x8 blocks it is for.
+  pick(raster, blend, textures, target, work) {
+    if (raster == Drawing.Fill) blend = textures = 0; // it only fills areas
+    this.turn++;
+    let v = this.last;
+    if (!v || v.raster != raster || v.blend != blend || v.textures != textures || v.target != target) {
+      const key = `${raster} ${blend} ${textures} ${target}`;
+      v = this.known.get(key);
+      if (!v) {
+        const bits = n => {
+          let count = 0;
+          for (; n; n &= n - 1) count++;
+          return count;
+        };
+        v = { key, raster, blend, textures, target, size: bits(raster) + bits(blend) + 2 * bits(textures), work: 0 };
+        this.known.set(key, v);
+      }
+      this.last = v;
+    }
+    v.used = this.turn;
+    v.work += work;
+    if (v.pipeline) return v.pipeline;
+    if (this.exact) return (v.pipeline = this.device.createComputePipeline(this.version(v)));
+    if (v.seen != this.ready) {
+      v.seen = this.ready;
+      v.instead = this.full;
+      for (const other of this.known.values()) if (other.pipeline && other.size < v.instead.size && this.fits(other, v)) v.instead = other;
+    }
+    if (!this.busy && this.wants(v)) this.compile();
+    v.instead.used = this.turn;
+    return v.instead.pipeline;
+  }
+  fits(a, b) {
+    return a.target == b.target && !(b.raster & ~a.raster) && !(b.blend & ~a.blend) && !(b.textures & ~a.textures);
+  }
+  // Whether a version of its own is worth the work of compiling it: the more there are, the less so.
+  wants(v) {
+    return !v.pipeline && !v.failed && v.instead?.size > v.size + Drawing.Better && v.work > Drawing.Worth * (1 + this.ready / 4);
+  }
+  version(v) {
+    const { label, layout, compute } = this.descriptor,
+      constants = { 0: v.raster >>> 0, 1: v.blend >>> 0, 2: v.textures >>> 0, 3: v.target >>> 0 };
+    return { label, layout, compute: { ...compute, constants } };
+  }
+  // One at a time, and first what would have served the most so far.
+  async compile() {
+    this.busy = true;
+    try {
+      for (;;) {
+        let next = null,
+          oldest = null,
+          made = 0;
+        for (const v of this.known.values()) {
+          if (v.pipeline) {
+            made++;
+            if (!oldest || v.used < oldest.used) oldest = v;
+          } else if (this.wants(v) && (!next || v.work > next.work)) next = v;
+        }
+        if (!next || (made >= Drawing.Most && this.turn - oldest.used < Drawing.Idle)) return;
+        try {
+          next.pipeline = await this.device.createComputePipelineAsync(this.version(next));
+          next.instead = null;
+          if (made >= Drawing.Most) this.known.delete(oldest.key);
+          this.ready++;
+        } catch (error) {
+          next.failed = true; // the whole program does its work
+          if (++this.failed == 1) console.warn('a smaller drawing program', error);
+        }
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+  get made() {
+    let n = 0;
+    for (const v of this.known.values()) if (v.pipeline) n++;
+    return n;
+  }
+}
+Drawing.Fill = 1 << 12;
+Drawing.Worth = 6000; // blocks: five times a whole picture
+Drawing.Better = 4; // bits less than what else would do
+Drawing.Most = 48;
+Drawing.Idle = 20000; // passes without it, a few minutes, after which another may take its place
+
 // WebGPU back end of the RDP. The core records passes (web/rdp/src/recorder.cpp) and this
 // class turns them into compute dispatches. Buffers mirror the console's memories.
 class N64GPU {
@@ -16,6 +118,8 @@ class N64GPU {
     // running totals. waits: how often the console stood still for the GPU. again: fields run once more for want of JSPI
     this.stats = { passes: 0, submits: 0, sent: 0, copies: 0, readbacks: 0, early: 0, waits: 0, readbackMs: 0, again: 0 };
     this.frameInfo = { visible: false, field: 0, height: 240, serial: 0 };
+    this.behind = 0; // fields the GPU still has to finish
+    this.spent = { fields: 0, wait: 0, waits: 0 }; // ms by the name of the program, of the fields that were timed
     // The core calls these in the middle of a field, where an exception would leave it half way through. So without a
     // device they do nothing, and a browser that throws because it has just taken the device away counts as having said so.
     for (const name of ['copy', 'pass', 'scanout', 'submit', 'logPages', 'logTmem', 'writeTmem']) {
@@ -43,7 +147,8 @@ class N64GPU {
     const adapter = await this.gpu.requestAdapter({ powerPreference: 'high-performance' });
     current();
     if (!adapter) throw new Error('No WebGPU adapter');
-    const device = await adapter.requestDevice(),
+    const requiredFeatures = ['timestamp-query'].filter(f => adapter.features?.has(f)),
+      device = await adapter.requestDevice({ requiredFeatures }).catch(() => adapter.requestDevice()),
       old = this.device;
     let gone = null;
     current();
@@ -52,6 +157,8 @@ class N64GPU {
     this.queue = device.queue;
     this.encoder = this.compute = this.frame = this.frameView = this.presentGroup = this.undo = this.undoTmem = null;
     this.waiting = this.sealed = this.tables = false;
+    this.timer = device.features?.has('timestamp-query') ? {} : null;
+    this.behind = 0;
     for (const copy of this.copies || []) copy.here = true; // without data
     this.copies = [];
     this.early = [];
@@ -81,7 +188,7 @@ class N64GPU {
     this.onlost?.(why);
   }
 
-  async init(shaders, { rdramBytes = 8 << 20 } = {}, current) {
+  async init(shaders, { rdramBytes = 8 << 20, exact = false } = {}, current) {
     const d = this.device,
       U = GPUBufferUsage,
       C = GPUShaderStage.COMPUTE,
@@ -114,11 +221,12 @@ class N64GPU {
           }),
       });
       const module = d.createShaderModule({ label: name, code });
-      const pipeline = await d.createComputePipelineAsync({
+      const descriptor = {
         label: name,
         layout: d.createPipelineLayout({ bindGroupLayouts: [layout] }),
         compute: { module, entryPoint: 'main' },
-      });
+      };
+      const pipeline = await d.createComputePipelineAsync(descriptor);
       const group = d.createBindGroup({
         label: name,
         layout,
@@ -126,7 +234,7 @@ class N64GPU {
           .map(([binding, b]) => ({ binding, resource: { buffer: b } }))
           .concat({ binding: 7, resource: { buffer: this.uniforms, size: 256 } }),
       });
-      return { pipeline, group };
+      return { pipeline, group, descriptor };
     };
     const t = this;
     const scale = async () => {
@@ -190,6 +298,7 @@ class N64GPU {
     ]);
     current?.();
     [this.pTmem, this.pSpan, this.pBin, this.pShade, this.pFilter, this.pScale] = all;
+    this.drawing = new Drawing(d, this.pShade.descriptor, this.pShade.pipeline, exact);
   }
 
   // Work is recorded into one encoder. What draws is waiting for its data until submit() hands that over; then it is sealed,
@@ -239,10 +348,75 @@ class N64GPU {
   }
 
   dispatch(p, offset, x, y = 1, z = 1) {
+    if (this.timer?.on) {
+      this.endCompute();
+      const timestampWrites = this.stamp(p.descriptor.label);
+      this.compute = this.begin().beginComputePass(timestampWrites && { timestampWrites });
+    }
     const c = this.beginCompute();
     c.setPipeline(p.pipeline);
     c.setBindGroup(0, p.group, [offset]);
     c.dispatchWorkgroups(x, y, z);
+  }
+
+  // How long the GPU takes for one field: every program in a pass of its own, with the time before and after it. Between
+  // timeField() and fieldDone().
+  timeField() {
+    const t = this.timer,
+      Most = 128,
+      U = GPUBufferUsage;
+    if (this.lost || !t || t.busy) return;
+    if (!t.set) {
+      t.set = this.device.createQuerySet({ type: 'timestamp', count: 2 * Most });
+      t.resolved = this.device.createBuffer({ size: 16 * Most, usage: U.QUERY_RESOLVE | U.COPY_SRC });
+      t.back = this.device.createBuffer({ size: 16 * Most, usage: U.COPY_DST | U.MAP_READ });
+    }
+    t.names = [];
+    t.most = Most;
+    t.on = true;
+  }
+  stamp(name) {
+    const t = this.timer;
+    if (!t?.on || t.names.length >= t.most) return undefined;
+    const n = 2 * t.names.push(name) - 2;
+    return { querySet: t.set, beginningOfPassWriteIndex: n, endOfPassWriteIndex: n + 1 };
+  }
+  // The core has recorded a field. Counts it until the GPU has finished it, and takes the times.
+  fieldDone() {
+    if (this.lost) return;
+    const { device, spent } = this,
+      t = this.timer?.on ? this.timer : null,
+      began = performance.now(),
+      over = () => {
+        if (device != this.device) return;
+        this.behind--;
+        spent.wait += performance.now() - began;
+        spent.waits++;
+      };
+    if (t?.names.length && !this.waiting) {
+      const count = 2 * t.names.length;
+      t.busy = true;
+      this.along(e => {
+        e.resolveQuerySet(t.set, 0, count, t.resolved, 0);
+        e.copyBufferToBuffer(t.resolved, 0, t.back, 0, 8 * count);
+      });
+      this.send();
+      t.back
+        .mapAsync(GPUMapMode.READ, 0, 8 * count)
+        .then(() => {
+          const times = new BigUint64Array(t.back.getMappedRange(0, 8 * count));
+          t.names.forEach((name, i) => {
+            spent[name] = (spent[name] || 0) + Math.max(0, Number(times[2 * i + 1] - times[2 * i]) / 1e6);
+          });
+          spent.fields++;
+          t.back.unmap();
+          t.busy = false;
+        })
+        .catch(() => {}); // the device went away
+    }
+    if (t) t.on = false;
+    this.behind++;
+    device.queue.onSubmittedWorkDone().then(over, over);
   }
 
   // Newer CPU pages, copied in order with the passes around them.
@@ -254,12 +428,13 @@ class N64GPU {
     e.copyBufferToBuffer(this.state, hiddenWord * 4, this.hidden, byte / 8, bytes / 8);
   }
 
-  pass(offset, updateTmem, jobs, binX, binY, binZ, shadeX, shadeY) {
+  pass(offset, updateTmem, jobs, binX, binY, binZ, shadeX, shadeY, raster, blend, textures, target) {
     this.stats.passes++;
     if (updateTmem) this.dispatch(this.pTmem, offset, 16);
     if (!jobs) return;
     this.dispatch(this.pSpan, offset, jobs);
     this.dispatch(this.pBin, offset, binX, binY, binZ);
+    this.pShade.pipeline = this.drawing.pick(raster, blend, textures, target, shadeX * shadeY);
     this.dispatch(this.pShade, offset, shadeX, shadeY);
   }
 
@@ -280,6 +455,7 @@ class N64GPU {
     this.endCompute();
     const r = this.begin().beginRenderPass({
       colorAttachments: [{ view: this.frameView, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
+      timestampWrites: this.stamp('vi_scale'),
     });
     const x0 = Math.max(0, x),
       y0 = Math.max(0, y),
@@ -549,6 +725,36 @@ N64GPU.spread = Uint32Array.from(
   (_, v) => (v & 3) | (((v >> 2) & 3) << 8) | (((v >> 4) & 3) << 16) | (((v >> 6) & 3) << 24)
 );
 
+// Whether translated functions may lead straight to each other, from one module into the next, with the core waiting for the
+// GPU behind such a jump. Safari's engine loses its way there (https://bugs.webkit.org/show_bug.cgi?id=329633), which ends
+// the game. So the smallest code of that kind is tried first: a() calls b() of a second copy, which jumps to c() of a third,
+// which waits.
+async function jumpsWork(jspi) {
+  const section = (id, ...bytes) => [id, bytes.length, ...bytes];
+  const [functions, type, result] = [3, 0, 0x7f];
+  const name = letter => [1, letter.charCodeAt(0)];
+  const body = (...code) => [code.length + 2, 0, ...code, 0x0b];
+  const code = new Uint8Array([
+    ...[0, 0x61, 0x73, 0x6d, 1, 0, 0, 0],
+    ...section(1, 1, 0x60, 0, 1, result),
+    ...section(2, 2, ...name('e'), ...name('w'), 0, type, ...name('e'), ...name('t'), 1, 0x70, 0, 2), // wait, table
+    ...section(3, functions, type, type, type),
+    ...section(7, functions, ...name('a'), 0, 1, ...name('b'), 0, 2, ...name('c'), 0, 3),
+    ...section(10, functions, ...body(0x41, 0, 0x11, type, 0), ...body(0x41, 1, 0x13, type, 0), ...body(0x10, 0)),
+  ]);
+  try {
+    const t = new WebAssembly.Table({ element: 'anyfunc', initial: 2 });
+    const w = jspi ? new WebAssembly.Suspending(async () => 7) : () => 7;
+    const copies = await Promise.all([0, 1, 2].map(() => WebAssembly.instantiate(code, { e: { w, t } })));
+    const [first, second, third] = copies.map(c => c.instance.exports);
+    t.set(0, second.b);
+    t.set(1, third.c);
+    return (await (jspi ? WebAssembly.promising(first.a) : first.a)()) === 7;
+  } catch {
+    return false;
+  }
+}
+
 // Starts the core with a renderer attached. Returns the module with web_run()/web_sync() that may be awaited.
 async function startCore(factory, options, gpu) {
   const jspi = typeof WebAssembly.Suspending == 'function' && typeof WebAssembly.promising == 'function' && !options.noJSPI;
@@ -730,6 +936,8 @@ async function startCore(factory, options, gpu) {
   if (gpu) gpu.heap = () => core.HEAPU8;
   core.memory = memory;
   core.jspi = jspi && !!gpu;
+  core.direct = await jumpsWork(core.jspi);
+  core._web_direct(core.direct ? 1 : 0);
   Object.assign(core, calls);
   // Translated code from one session to the next. What one build of the core made fits no other.
   core.keepCode = (limit = 8 << 20) => {
@@ -764,4 +972,4 @@ async function startCore(factory, options, gpu) {
   };
   return core;
 }
-if (typeof module != 'undefined') module.exports = { N64GPU, startCore };
+if (typeof module != 'undefined') module.exports = { N64GPU, startCore, jumpsWork };

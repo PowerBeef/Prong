@@ -34,8 +34,8 @@
 
 const int SCALING_LOG2 = 0;
 const int SCALING_FACTOR = 1;
-#define FB_FMT int(globals.fb_fmt)
-#define FB_COLOR_DEPTH_ALIAS (globals.color_depth_alias != 0u)
+#define FB_FMT int(used_target() == 0xffffffffu ? globals.fb_fmt : used_target() & 15u)
+#define FB_COLOR_DEPTH_ALIAS ((used_target() == 0xffffffffu ? globals.color_depth_alias : used_target() & 16u) != 0u)
 
 u8x4 current_color;
 bool current_color_dirty;

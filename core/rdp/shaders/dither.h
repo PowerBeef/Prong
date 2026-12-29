@@ -23,9 +23,15 @@
 #ifndef DITHER_H_
 #define DITHER_H_
 
-const u8 dither_matrices[2][16] = u8[][](
-		u8[](U8_C(0), U8_C(6), U8_C(1), U8_C(7), U8_C(4), U8_C(2), U8_C(5), U8_C(3), U8_C(3), U8_C(5), U8_C(2), U8_C(4), U8_C(7), U8_C(1), U8_C(6), U8_C(0)),
-		u8[](U8_C(0), U8_C(4), U8_C(1), U8_C(5), U8_C(4), U8_C(0), U8_C(5), U8_C(1), U8_C(3), U8_C(7), U8_C(2), U8_C(6), U8_C(7), U8_C(3), U8_C(6), U8_C(2)));
+// Four rows of four numbers, four bits for each. An array would be copied for every pixel on some GPUs.
+const uvec4 DITHER_MATRICES = uvec4(0x35247160u, 0x06174253u, 0x15045140u, 0x26376273u); // magic square, Bayer
+
+int dither_matrix(int which, int x, int y)
+{
+	uvec2 rows = which == 0 ? DITHER_MATRICES.xy : DITHER_MATRICES.zw;
+	uint row = (y & 2) == 0 ? rows.x : rows.y;
+	return int(row >> uint((y & 1) * 16 + (x & 3) * 4)) & 7;
+}
 
 u8x3 rgb_dither(ivec3 orig_rgb, int dith)
 {
@@ -42,7 +48,7 @@ void dither_coefficients(int x, int y, int dither_mode_rgb, int dither_mode_alph
 	const int DITHER_SPLAT = (1 << 0) | (1 << 3) | (1 << 6);
 
 	if (dither_mode_rgb < 2)
-		rgb_dither = int(dither_matrices[dither_mode_rgb][(y & 3) * 4 + (x & 3)]) * DITHER_SPLAT;
+		rgb_dither = dither_matrix(dither_mode_rgb, x, y) * DITHER_SPLAT;
 	else if (dither_mode_rgb == 2)
 		rgb_dither = noise_get_dither_color();
 	else
@@ -59,7 +65,7 @@ void dither_coefficients(int x, int y, int dither_mode_rgb, int dither_mode_alph
 		else
 		{
 			alpha_dither = dither_mode_rgb >= 2 ?
-				int(dither_matrices[dither_mode_rgb & 1][(y & 3) * 4 + (x & 3)]) : (rgb_dither & 7);
+				dither_matrix(dither_mode_rgb & 1, x, y) : (rgb_dither & 7);
 
 			if (dither_mode_alpha == 1)
 				alpha_dither = ~alpha_dither & 7;

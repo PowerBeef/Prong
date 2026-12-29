@@ -2,6 +2,13 @@
 
 A version is released by itself once its part below is written and it has passed the tests. See "Release it" in the [README](README.md).
 
+## 1.4.1
+
+- Games no longer stop on iPhones with a message about "JSPI" in its details, as Killer Instinct Gold did in its menus.
+- Lighter on the graphics chip: Prong now draws with small programs made for what a game uses, instead of one that can do everything. That matters most on Android phones.
+- When the graphics chip can't keep up, the game slows down instead of falling further and further behind.
+- The report under "How Prong runs here" shows how busy the graphics chip is.
+
 ## 1.4.0
 
 - Faster in heavy games. On the test computer a picture takes about 40 % less time in Rogue Squadron and Killer Instinct Gold, 30 % less in Super Smash Bros. and 20 % less in Perfect Dark. Not measured on phones yet.

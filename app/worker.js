@@ -129,6 +129,8 @@ function emulatorMain(scope) {
       worst: at(1),
       gap: Math.max(0, ...whole.map(s => s.gap)),
       losses: lostCount,
+      graphics: { ...gpu.spent },
+      programs: gpu.drawing?.made || 0,
       inUse: core._web_stat(3) + core._web_stat(2),
       reused,
       translated: core._web_stat(7),
@@ -178,21 +180,25 @@ function emulatorMain(scope) {
 
   // the core stopped half way through something
   const crash = error => error instanceof WebAssembly.RuntimeError || (error instanceof RangeError && /stack/i.test(error.message));
+  const Ahead = 3; // refreshes whose work the GPU may still have before it
   let pending = false;
   function tick(now) {
     if (!running) return;
     schedule();
     if (pending) return; // the previous fields are still running
+    if (gpu.behind > Ahead && performance.now() - lastField < 250) return pace.hold(now);
     const n = pace.due(now, fieldRate, speed);
     if (!n) return;
     pending = true;
     lock(async () => {
       if (!running) return;
       const began = performance.now();
+      if (n == 1 && !net && ticks % 60 == 0) gpu.timeField();
       if (net) await net.tick(n);
       else for (let i = 0; i < n; i++) await field();
       if (visible) present();
       else gpu.send();
+      gpu.fieldDone();
       const done = performance.now();
       pace.took(done - began, n);
       if (lastField) gap = Math.max(gap, done - lastField);
@@ -610,8 +616,10 @@ function emulatorMain(scope) {
       core = await startCore(N64Core, { wasmBinary: m.wasm, print() {}, printErr: s => console.warn(s), noJSPI: m.noJSPI }, gpu);
       const info = gpu.adapter.info || {},
         can = ['shader-f16', 'subgroups', 'timestamp-query'].filter(f => gpu.adapter.features?.has(f));
+      if (info.isFallbackAdapter) can.unshift('drawn by the processor, without a graphics chip');
       return {
         jspi: core.jspi,
+        direct: core.direct,
         gpu: [info.vendor, info.architecture, info.description].filter(Boolean).join(' '),
         can,
         openMs: gpu.openMs,
@@ -778,6 +786,7 @@ function emulatorMain(scope) {
       const sums = [],
         times = new Float32Array(Check.fields),
         first = totals(),
+        before = { ...gpu.spent },
         started = performance.now();
       let done = 0;
       for (; done < Check.fields && checking; done++) {
@@ -785,10 +794,12 @@ function emulatorMain(scope) {
           const at = core._web_pads() >>> 2;
           for (let p = 0; p < 4; p++) core.HEAPU32[at + p] = Check.hand(done, p);
           const t = performance.now();
+          if (done % 10 == 5) gpu.timeField();
           await core.run();
           times[done] = performance.now() - t;
           core._web_audio_count();
           present();
+          gpu.fieldDone();
           if (done % 2) await gpu.queue.onSubmittedWorkDone(); // no more than two pictures ahead of the GPU
           if ((done + 1) % Check.every == 0) {
             await core.sync();
@@ -803,7 +814,9 @@ function emulatorMain(scope) {
         made = {};
       for (const name in last) made[name] = last[name] - first[name];
       const sorted = times.slice(0, done).sort();
-      return { done, ms, sums, made, typical: sorted[done >> 1], slow: sorted[Math.floor(done * 0.99)], worst: sorted[done - 1] };
+      const graphics = {};
+      for (const name in gpu.spent) graphics[name] = gpu.spent[name] - (before[name] || 0);
+      return { done, ms, sums, made, graphics, typical: sorted[done >> 1], slow: sorted[Math.floor(done * 0.99)], worst: sorted[done - 1] };
     },
     netChecksum() {
       return core._web_checksum(0) >>> 0;

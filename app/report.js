@@ -56,15 +56,24 @@ const Report = {
     return [
       ['Prong', `${Build.version}, ${builtOn(Build.time)}, build ${Build.page}, engine ${Build.engine}`],
       ['Browser', this.browser()],
-      ['Graphics', e ? [e.gpu || 'no name given', ...e.can].join(', ') : 'known once a game has run'],
+      ['Graphics', e ? [e.gpu || 'no name given', ...e.can, `ready after ${ms(e.openMs)}`].join(', ') : 'known once a game has run'],
       ['Waiting for graphics', 'Suspending' in WebAssembly ? 'in the middle of a picture' : 'not possible, runs the picture again'],
       ['Engine', e ? (e.worker ? 'beside the page' : 'on the page') : 'not started yet'],
-      ['WebAssembly', can.length ? can.join(', ') : 'neither tail calls nor relaxed SIMD'],
+      ['WebAssembly', `${can.join(', ') || 'neither tail calls nor relaxed SIMD'}${e ? `, ${e.direct ? '' : 'no '}direct jumps` : ''}`],
       ['Sound', Sound.way ? `${Sound.way}, ${Sound.context.state}` : 'not started yet'],
       ['Screen', `${innerWidth} by ${innerHeight} at ${+devicePixelRatio.toFixed(2)}×${s ? `, ${s.hz.toFixed(0)} Hz` : ''}`],
       ['Storage', room ? `${megabytes(room.usage)} used, ${safe ? 'kept' : 'the browser may clear it'}` : 'unknown'],
       ['Offline copy', navigator.serviceWorker?.controller ? 'yes' : 'no'],
     ];
+  },
+  // What the GPU was busy with. Not every browser lets a page time that; how long its answers take is always known.
+  graphics(g) {
+    if (!g?.waits) return 'unknown';
+    const answer = `an answer after ${ms(g.wait / g.waits)}`;
+    if (!g.fields) return answer;
+    const each = (...names) => names.reduce((sum, n) => sum + (g[n] || 0), 0) / g.fields,
+      [draw, prepare, screen] = [each('ubershader'), each('tmem_update', 'span_setup', 'tile_binning'), each('vi_filter', 'vi_scale')];
+    return `${ms(draw + prepare + screen)} a picture (drawing ${ms(draw)}, before it ${ms(prepare)}, the screen ${ms(screen)}), ${answer}`;
   },
   async minute() {
     // the last minute of play, or nothing
@@ -87,6 +96,7 @@ const Report = {
       ['RSP code looked up', `${each(m.lookups)} times a picture, ${each(m.programs)} changes`],
       ['Waits for the graphics', `${count(m.waits)}, ${ms(m.readbackMs)} in all${m.again ? `, ${count(m.again)} run again` : ''}`],
       ['Sent to the graphics', `${megabytes(m.sent / r.seconds)} a second in ${count(m.submits / r.seconds)} parts`],
+      ['Graphics chip', `${this.graphics(r.graphics)}, ${count(r.programs)} drawing programs`],
       ['Memory', megabytes(r.memory)],
       ['Graphics lost', r.losses ? `${r.losses} times` : 'never'],
       ...(Net.playing ? [['Online', `${Net.order.length} players, ${JSON.stringify(Net.last)}`]] : []),
@@ -101,6 +111,7 @@ const Report = {
       ['Result', same == all ? `the same as the reference at all ${all} stops` : `different at stop ${firstWrong(c) + 1} of ${all}`],
       ['Speed', `${(c.done / (c.ms / 1000)).toFixed(0)} pictures a second, 60 are needed`],
       ['Work for one picture', `${ms(c.typical)}, the slowest 1% ${ms(c.slow)}, the worst ${ms(c.worst)}`],
+      ['Graphics chip', this.graphics(c.graphics)],
       ['When', new Date(c.time).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' })],
     ];
   },

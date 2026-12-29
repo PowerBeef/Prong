@@ -88,6 +88,8 @@ bool depth_test(int z, int dz, int dz_compressed,
 		{
 		case Z_MODE_OPAQUE:
 		{
+			if (!HAS_DEPTH_MODE(Z_MODE_OPAQUE))
+				break;
 			// The OPAQUE mode is normal less-than.
 			// However, if z is sufficiently close enough to memory Z, we assume that we have the same surface
 			// and we should simply increment coverage (blend_en).
@@ -99,6 +101,8 @@ bool depth_test(int z, int dz, int dz_compressed,
 
 		case Z_MODE_INTERPENETRATING:
 		{
+			if (!HAS_DEPTH_MODE(Z_MODE_INTERPENETRATING))
+				break;
 			// This one is ... interesting as it affects coverage.
 			if (!front || !farther || !overflow)
 			{
@@ -118,12 +122,16 @@ bool depth_test(int z, int dz, int dz_compressed,
 
 		case Z_MODE_TRANSPARENT:
 		{
+			if (!HAS_DEPTH_MODE(Z_MODE_TRANSPARENT))
+				break;
 			depth_pass = front || max_z;
 			break;
 		}
 
 		case Z_MODE_DECAL:
 		{
+			if (!HAS_DEPTH_MODE(Z_MODE_DECAL))
+				break;
 			// Decals pass if |z - memory_z| <= max(dz, memory_dz).
 			depth_pass = farther && nearer && !max_z;
 			break;

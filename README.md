@@ -88,6 +88,7 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 | `pace` | The right number of the console's fields at every refresh of the display, and making up for delays |
 | `core/programs` | 170 processor programs by PeterLemon, by the PASS and FAIL on their screens. `programs.json` lists what doesn't pass yet |
 | `core/translate` | Interpreted and translated code do the same: 20,000 random pieces of code, 10,000 random programs for the RSP, and a game played five ways |
+| `core/safari` | The core in Safari's engine, with a fault in it that Prong has to notice |
 | `core/state`, `rollback`, `ports`, `lost` | Kept moments, going back in time, controllers, a graphics device that goes away |
 | `failures` | Broken graphics, engines, moments and storage. Nothing good may be lost |
 | `builds` | Names of builds, the report, rooms with two versions |

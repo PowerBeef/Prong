@@ -5,8 +5,9 @@
 extern "C"
 {
 void gpu_copy(uint32_t state_word, uint32_t rdram_byte, uint32_t bytes, uint32_t hidden_word);
+// The last four say what the drawing in this pass can need at all (USED_... in web_buffers.h).
 void gpu_pass(uint32_t uniform_offset, uint32_t tmem_update, uint32_t jobs, uint32_t bin_x, uint32_t bin_y, uint32_t bin_z,
-              uint32_t shade_x, uint32_t shade_y);
+              uint32_t shade_x, uint32_t shade_y, uint32_t raster, uint32_t blend, uint32_t textures, uint32_t target);
 void gpu_scanout(uint32_t uniform_offset, uint32_t fetch_width, uint32_t fetch_height, int32_t x, int32_t y, int32_t w, int32_t h,
                  uint32_t height, uint32_t field);
 void gpu_blank();
@@ -28,7 +29,8 @@ namespace RDP
 // Lookup tables at the front of the state buffer, which every device gets once (gpu.js).
 constexpr uint32_t BlenderTableBase = 0;
 constexpr uint32_t GammaTableBase = 0x8000 / 4;
-constexpr uint32_t DynamicBase = 0xc400 / 4;
+constexpr uint32_t PerspectiveTableBase = 0xc400 / 4;
+constexpr uint32_t DynamicBase = 0xc500 / 4;
 constexpr uint32_t StateBytes = 4 << 20;
 constexpr uint32_t UniformStride = 256;
 constexpr uint32_t MaxUniforms = 256;

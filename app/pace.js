@@ -11,13 +11,21 @@ class Pace {
     this.reset();
   }
   reset() {
-    this.last = this.work = this.part = this.owed = this.extra = this.rest = 0;
+    this.last = this.work = this.part = this.owed = this.extra = this.rest = this.held = this.tight = 0;
     this.calm = Pace.Calm;
   }
   // what the fields of this refresh took, with everything around them
   took(ms, fields) {
     this.work = ms;
     if (fields) this.cost += (Math.min(ms / fields, 50) - this.cost) * 0.1;
+  }
+  // The GPU is too far behind for another field at this refresh. A short stop is made up for. Where that happens all the time,
+  // the game runs as fast as the GPU can, without a pile of work that keeps growing.
+  hold(now) {
+    if (this.last) this.held += now - this.last;
+    this.last = now;
+    this.work = 0;
+    this.tight += (1 - this.tight) * 0.05;
   }
   // now: when this refresh began. rate: fields the console makes in a second. speed: more than 1 to run ahead.
   due(now, rate, speed) {
@@ -40,7 +48,11 @@ class Pace {
       whole = Math.round(ratio),
       known = times.length >= 20,
       locked = known && whole >= 1 && Math.abs(ratio - whole) < 0.012 * whole && speed == 1,
-      wait = Math.min(dt, 1000);
+      lost = this.tight > 0.3 ? this.held : 0,
+      wait = Math.min(dt + this.held - lost, 1000);
+    this.skipped += (lost / 1000) * target;
+    this.held = 0;
+    this.tight *= 0.95;
     // the refreshes that went by, counted so that a late one and an early one after it make two and not three
     this.part += (wait * this.hz) / 1000;
     const passed = Math.max(0, Math.round(this.part));
@@ -56,7 +68,7 @@ class Pace {
     const slow = this.cost * target > 950 || (known && !locked),
       ready = this.extra || (this.calm >= Pace.Calm && this.rest <= 0 && whole <= 1) || (!known && this.cost * 2 < 0.9 * dt);
     this.rest--;
-    if (speed > 1 || this.owed < 1 || !n) this.extra = 0;
+    if (speed > 1 || this.owed < 1 || !n || this.tight > 0.3) this.extra = 0;
     else if (slow || ready) {
       n++;
       this.owed--;

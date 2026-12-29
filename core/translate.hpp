@@ -147,6 +147,7 @@ struct Recompiler {
   bool callInstructionPrologue = false;
   bool leftEarly = false;
   bool onward = true;       //go from block to block without returning (off for tests)
+  u32 direct = 1;           //functions lead straight to each other, which not every browser can take
   bool skipIdle = true;     //the outcome is the same without it (for tests)
   u32 threshold = 16;       //runs of a block before it is translated
   u32 batch = 16;           //windows translated together, since every module has a price of its own

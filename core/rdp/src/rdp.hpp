@@ -76,7 +76,7 @@ public:
 	uint32_t note_submitted_pass() { return ++passes; }
 private:
 	void upload_pages(uint32_t page, uint32_t count);
-	uint32_t top = 0x3100, uniforms = 0, passes = 0;
+	uint32_t top = 0x3140, uniforms = 0, passes = 0;
 	bool recorded = false;
 };
 extern Recorder recorder;

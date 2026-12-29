@@ -470,7 +470,7 @@ auto CPU::Recompiler::run(Block* block) -> void {
     }
 
     entered = true;
-    if(onward) {
+    if(onward && direct) {
       u32 vaddr = window.vaddr + block->index * 4; auto& jump = jumps[vaddr >> 2 & 0xfff];
       if(jump.address != vaddr || jump.window != &window) {
         jump = {vaddr, window.key, block->function, block->entry, &window, activeSection, (s32)window.ops[block->index].before};
@@ -596,7 +596,7 @@ struct Writer {
   //Leaves for code that isn't part of this function, whose address is on the stack. If time is left, onward() goes there.
   auto away(u32 kind, u32 extraDepth) -> void {
     auto& o = window.ops[n];
-    if(!(window.key & R::Kernel) || o.flags & R::Op::Loose) { op(drop_); return exit(kind); }
+    if(!cpu.recompiler.direct || !(window.key & R::Kernel) || o.flags & R::Op::Loose) { op(drop_); return exit(kind); }
     if(how < 0) how = local(I32), where = local(I32), spent = local(I32);
     set(where); i32(n << ExitBits | kind); set(how); i32(o.before + o.cost); set(spent); op(br); leb(b, depth + 1 + extraDepth);
   }
@@ -913,7 +913,9 @@ auto Writer::onward() -> void {
   i32(0); get(cell); memory(i32_load, field(offsetof(Jump, section))); memory(i32_store, fixedAt(cpu.recompiler.activeSection));
   base(); get(spent); get(cell); memory(i32_load, field(offsetof(Jump, before))); op(i32_add); memory(i32_store, at(cpu.ipu.budget));
   base(); get(cell); memory(i32_load, field(offsetof(Jump, entry)));
-  get(cell); memory(i32_load, field(offsetof(Jump, function))); op(return_call_indirect); leb(b, 0); leb(b, 0);
+  get(cell); memory(i32_load, field(offsetof(Jump, function)));
+  if(cpu.recompiler.direct == 1) { op(return_call_indirect); leb(b, 0); leb(b, 0); }
+  else { op(0x11); leb(b, 0); leb(b, 0); op(return_); }
   op(end_); op(end_);
   get(how);
 }
@@ -1166,7 +1168,7 @@ auto CPU::Recompiler::save(u32 limit) -> std::vector<u8> {
     count++;
   }
   u32 sum = sumOf(&out[0] + 12, out.size() - 12);
-  std::memcpy(&out[0], &KeptCode, 4); std::memcpy(&out[4], &count, 4); std::memcpy(&out[8], &sum, 4);
+  u32 kind = KeptCode + direct; std::memcpy(&out[0], &kind, 4); std::memcpy(&out[4], &count, 4); std::memcpy(&out[8], &sum, 4);
   unsaved = false;
   return out;
 }
@@ -1176,7 +1178,7 @@ auto CPU::Recompiler::load(const u8* data, u32 size) -> std::vector<u8> {
   const u8* end = data + size; bool whole = true;
   auto get = [&]() -> u32 { u32 v = 0; if(end - data < 4) whole = false; else std::memcpy(&v, data, 4), data += 4; return v; };
   std::vector<Bytes> bodies; arriving.clear();
-  if(get() != KeptCode) return {};
+  if(get() != KeptCode + direct) return {};
   u32 count = get(), sum = get();
   if(!whole || sum != sumOf(data, end - data)) return {};
   for(; count && whole; count--) {

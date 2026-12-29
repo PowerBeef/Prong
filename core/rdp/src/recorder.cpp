@@ -24,15 +24,28 @@ void (*on_upload)(unsigned first, unsigned count);
 static bool newer_on_cpu(unsigned page) { return owner[page] == OwnedByCPU || owner[page] == OwnedByCPUSaved; }
 }
 
-static_assert(DynamicBase == 0x3100); // Recorder::top starts here
+static_assert(DynamicBase == 0x3140); // Recorder::top starts here
 alignas(16) static uint32_t arena[StateBytes / 4];
 alignas(16) static uint8_t uniform_arena[MaxUniforms * UniformStride];
+
+// 1 / w for the texture coordinates: a value, and how it goes on to the next one.
+static const int16_t perspective_table[64][2] = {
+	{0x4000, -252 * 4}, {0x3f04, -244 * 4}, {0x3e10, -238 * 4}, {0x3d22, -230 * 4}, {0x3c3c, -223 * 4}, {0x3b5d, -218 * 4}, {0x3a83, -210 * 4}, {0x39b1, -205 * 4},
+	{0x38e4, -200 * 4}, {0x381c, -194 * 4}, {0x375a, -189 * 4}, {0x369d, -184 * 4}, {0x35e5, -179 * 4}, {0x3532, -175 * 4}, {0x3483, -170 * 4}, {0x33d9, -166 * 4},
+	{0x3333, -162 * 4}, {0x3291, -157 * 4}, {0x31f4, -155 * 4}, {0x3159, -150 * 4}, {0x30c3, -147 * 4}, {0x3030, -143 * 4}, {0x2fa1, -140 * 4}, {0x2f15, -137 * 4},
+	{0x2e8c, -134 * 4}, {0x2e06, -131 * 4}, {0x2d83, -128 * 4}, {0x2d03, -125 * 4}, {0x2c86, -123 * 4}, {0x2c0b, -120 * 4}, {0x2b93, -117 * 4}, {0x2b1e, -115 * 4},
+	{0x2aab, -113 * 4}, {0x2a3a, -110 * 4}, {0x29cc, -108 * 4}, {0x2960, -106 * 4}, {0x28f6, -104 * 4}, {0x288e, -102 * 4}, {0x2828, -100 * 4}, {0x27c4, -98 * 4},
+	{0x2762, -96 * 4}, {0x2702, -94 * 4}, {0x26a4, -92 * 4}, {0x2648, -91 * 4}, {0x25ed, -89 * 4}, {0x2594, -87 * 4}, {0x253d, -86 * 4}, {0x24e7, -85 * 4},
+	{0x2492, -83 * 4}, {0x243f, -81 * 4}, {0x23ee, -80 * 4}, {0x239e, -79 * 4}, {0x234f, -77 * 4}, {0x2302, -76 * 4}, {0x22b6, -74 * 4}, {0x226c, -74 * 4},
+	{0x2222, -72 * 4}, {0x21da, -71 * 4}, {0x2193, -70 * 4}, {0x214d, -69 * 4}, {0x2108, -67 * 4}, {0x20c5, -67 * 4}, {0x2082, -65 * 4}, {0x2041, -65 * 4}};
 
 void recorder_init_tables()
 {
 	memcpy(arena + BlenderTableBase, blender_lut, sizeof(blender_lut));
 	memcpy(arena + GammaTableBase, gamma_table, sizeof(gamma_table));
-	static_assert(GammaTableBase * 4 + sizeof(gamma_table) <= DynamicBase * 4);
+	memcpy(arena + PerspectiveTableBase, perspective_table, sizeof(perspective_table));
+	static_assert(GammaTableBase * 4 + sizeof(gamma_table) <= PerspectiveTableBase * 4);
+	static_assert(PerspectiveTableBase * 4 + sizeof(perspective_table) <= DynamicBase * 4);
 	gpu_submit(arena, DynamicBase * 4, DynamicBase * 4, uniform_arena, 0);
 }
 
@@ -241,12 +254,30 @@ void Renderer::flush_queues()
 		g.jobs_count = s.span_info_jobs.size();
 	}
 
+	uint32_t raster = 0, blend = 0, textures = 0;
+	if (draws)
+	{
+		for (uint32_t i = 0; i < s.static_raster_state_cache.size(); i++)
+			raster |= s.static_raster_state_cache.data()[i].flags;
+		for (uint32_t i = 0; i < s.depth_blend_state_cache.size(); i++)
+		{
+			const DepthBlendState &state = s.depth_blend_state_cache.data()[i];
+			blend |= (state.flags & 0xffff) | 0x10000u << (uint32_t(state.z_mode) & 3);
+		}
+		if (raster & (RASTERIZATION_USES_TEXEL0_BIT | RASTERIZATION_USES_TEXEL1_BIT | RASTERIZATION_USES_PIPELINED_TEXEL1_BIT | RASTERIZATION_COPY_BIT))
+			for (uint32_t i = 0; i < s.tile_info_state_cache.size(); i++)
+			{
+				const TileInfo &tile = s.tile_info_state_cache.data()[i];
+				textures |= 1u << ((uint32_t(tile.meta.fmt) & 7) * 4 + (uint32_t(tile.meta.size) & 3));
+			}
+	}
+
 	uint32_t offset = recorder.add_uniforms(&g, sizeof(g));
 	bool update_tmem = uploads || (draws && tmem_instance_stale);
 	recorder.note_pass();
 	gpu_pass(offset, update_tmem, draws ? g.jobs_count : 0,
 	         (primitives + 31) / 32, (fb.width + 63) / 64, (fb.deduced_height + 31) / 32,
-	         (fb.width + 7) / 8, (fb.deduced_height + 7) / 8);
+	         (fb.width + 7) / 8, (fb.deduced_height + 7) / 8, raster, blend, textures, g.fb_fmt | g.color_depth_alias << 4);
 	if (update_tmem)
 		tmem_instance_stale = uploads != 0;
 

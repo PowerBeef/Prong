@@ -48,6 +48,7 @@ async function play(noJSPI) {
   const work = { ...gpu.stats };
   for (const name in Counters) work[name] = core._web_stat(Counters[name]) >>> 0;
   times.sort((a, b) => a - b);
+  if (!core.direct) delete work.starts; // Safari's engine: every function comes back, which costs less there
   return { sums, work, typical: times[times.length >> 1], slow: times[Math.floor(times.length * 0.99)], jspi: core.jspi };
 }
 
@@ -79,6 +80,7 @@ function save(shot, field) {
     if (!noJSPI) {
       const limits = JSON.parse(fs.readFileSync(known.work));
       for (const [name, was] of Object.entries(limits)) {
+        if (!(name in r.work)) continue;
         const now = r.work[name] / Check.fields;
         const more = now > was * Allowed + 0.002;
         if (more) bad++;

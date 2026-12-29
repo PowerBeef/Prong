@@ -209,6 +209,7 @@ async function game() {
     'interpreted only': core => core._web_threshold(0),
     'translated at once': core => core._web_threshold(1),
     'as usual': () => {},
+    'without direct jumps': core => core._web_direct(0),
     'with next to no room': core => core._web_code_limit(20000, 2000),
     'with kept code': core => core.useCode(code),
   };

@@ -73,4 +73,34 @@ for (const [hz, rate] of [[90, 59.94], [75, 59.94], [144, 59.94], [50, 59.94], [
   const one = play({ hz: 60, cost: () => 20 });
   check('fields that take longer than they last', one.rate > 38, `${one.rate.toFixed(1)} a second, 30 if each waited for the display`);
 }
+// A GPU that takes gpu(number) ms for a field and has a queue, as in app/worker.js.
+function queued({ hz, gpu, rate = 59.94, seconds = 20, Ahead = 3 }) {
+  const pace = new Pace();
+  let [fields, free, delay] = [0, 0, 0];
+  let waiting = [];
+  for (let tick = 0; tick < seconds * hz; tick++) {
+    const now = (tick * 1000) / hz;
+    waiting = waiting.filter(end => end > now);
+    if (waiting.length > Ahead) {
+      pace.hold(now);
+      continue;
+    }
+    const n = pace.due(now, rate, 1);
+    if (!n) continue;
+    for (let i = 0; i < n; i++) free = Math.max(free, now) + gpu(fields++);
+    pace.took(4 * n, n);
+    waiting.push(free);
+    delay = Math.max(delay, free - now);
+  }
+  return { pace, fields, rate: fields / seconds, delay };
+}
+for (const [hz, ms] of [[60, 25], [120, 25], [60, 50], [120, 18]]) {
+  const r = queued({ hz, gpu: () => ms });
+  const text = `${r.rate.toFixed(1)} fields a second of ${(1000 / ms).toFixed(1)}, at most ${r.delay.toFixed(0)} ms behind, ${r.pace.hz.toFixed(0)} Hz measured`;
+  check(`${hz} Hz, a GPU that takes ${ms} ms`, r.rate > (0.94 * 1000) / ms && r.delay < 9 * ms && near(r.pace.hz, hz, 0.02), text);
+}
+{
+  const r = queued({ hz: 60, gpu: n => (n == 600 ? 110 : 8) });
+  check('a GPU that stops once for 110 ms', near(r.fields, 20 * 60, 0.003) && !r.pace.skipped, `${r.fields} fields of ${20 * 60}`);
+}
 process.exit(bad ? 1 : 0);

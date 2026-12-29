@@ -561,6 +561,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 			switch (int(tile.size))
 			{
 			case 0:
+				if (!HAS_SIZE(0))
+					break;
 				t_base = sample_texel_ci4_tlut(tile, tmem_instance, base_st, tile.palette, upper ? 3 : 0, addr_xor, tlut_type);
 				if (bilerp)
 				{
@@ -577,6 +579,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 				break;
 
 			case 1:
+				if (!HAS_SIZE(1))
+					break;
 				t_base = sample_texel_ci8_tlut(tile, tmem_instance, base_st, upper ? 3 : 0, addr_xor, tlut_type);
 				if (bilerp)
 				{
@@ -588,6 +592,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 				break;
 
 			default:
+				if (!HAS_SIZE(2) && !HAS_SIZE(3))
+					break;
 				t_base = sample_texel_ci32_tlut(tile, tmem_instance, base_st, upper ? 3 : 0, addr_xor, tlut_type);
 				if (bilerp)
 				{
@@ -610,6 +616,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 			switch (int(tile.size))
 			{
 			case 0:
+				if (!HAS_TEXTURE(TEXTURE_FORMAT_RGBA, 0))
+					break;
 				t_base = sample_texel_rgba4(tile, tmem_instance, base_st);
 				if (sample_quad)
 				{
@@ -621,6 +629,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 				break;
 
 			case 1:
+				if (!HAS_TEXTURE(TEXTURE_FORMAT_RGBA, 1))
+					break;
 				t_base = sample_texel_rgba8(tile, tmem_instance, base_st);
 				if (sample_quad)
 				{
@@ -632,6 +642,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 				break;
 
 			case 2:
+				if (!HAS_TEXTURE(TEXTURE_FORMAT_RGBA, 2))
+					break;
 				t_base = sample_texel_rgba16(tile, tmem_instance, base_st);
 				if (sample_quad)
 				{
@@ -643,6 +655,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 				break;
 
 			case 3:
+				if (!HAS_TEXTURE(TEXTURE_FORMAT_RGBA, 3))
+					break;
 				t_base = sample_texel_rgba32(tile, tmem_instance, base_st);
 				if (sample_quad)
 				{
@@ -657,6 +671,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 
 		case TEXTURE_FORMAT_YUV:
 		{
+			if ((used_textures() >> uint(TEXTURE_FORMAT_YUV * 4) & 15u) == 0u)
+				break;
 			uint chroma_x0 = s0 >> 1;
 			uint chroma_x1 = (s1 + (s1 - s0)) >> 1;
 
@@ -675,6 +691,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 			switch (int(tile.size))
 			{
 			case 0:
+				if (!HAS_TEXTURE(TEXTURE_FORMAT_CI, 0))
+					break;
 				t_base = sample_texel_ci4(tile, tmem_instance, base_st, tile.palette);
 				if (sample_quad)
 				{
@@ -686,6 +704,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 				break;
 
 			case 1:
+				if (!HAS_TEXTURE(TEXTURE_FORMAT_CI, 1))
+					break;
 				t_base = sample_texel_rgba8(tile, tmem_instance, base_st);
 				if (sample_quad)
 				{
@@ -697,6 +717,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 				break;
 
 			default:
+				if (!HAS_TEXTURE(TEXTURE_FORMAT_CI, 2) && !HAS_TEXTURE(TEXTURE_FORMAT_CI, 3))
+					break;
 				t_base = sample_texel_ci32(tile, tmem_instance, base_st);
 				if (sample_quad)
 				{
@@ -713,6 +735,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 			switch (int(tile.size))
 			{
 			case 0:
+				if (!HAS_TEXTURE(TEXTURE_FORMAT_IA, 0))
+					break;
 				t_base = sample_texel_ia4(tile, tmem_instance, base_st);
 				if (sample_quad)
 				{
@@ -724,6 +748,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 				break;
 
 			case 1:
+				if (!HAS_TEXTURE(TEXTURE_FORMAT_IA, 1))
+					break;
 				t_base = sample_texel_ia8(tile, tmem_instance, base_st);
 				if (sample_quad)
 				{
@@ -735,6 +761,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 				break;
 
 			case 2:
+				if (!HAS_TEXTURE(TEXTURE_FORMAT_IA, 2))
+					break;
 				t_base = sample_texel_ia16(tile, tmem_instance, base_st);
 				if (sample_quad)
 				{
@@ -746,6 +774,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 				break;
 
 			case 3:
+				if (!HAS_TEXTURE(TEXTURE_FORMAT_IA, 3))
+					break;
 				t_base = sample_texel_ci32(tile, tmem_instance, base_st);
 				if (sample_quad)
 				{
@@ -762,6 +792,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 			switch (int(tile.size))
 			{
 			case 0:
+				if (!HAS_TEXTURE(TEXTURE_FORMAT_I, 0))
+					break;
 				t_base = sample_texel_rgba4(tile, tmem_instance, base_st);
 				if (sample_quad)
 				{
@@ -773,6 +805,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 				break;
 
 			case 1:
+				if (!HAS_TEXTURE(TEXTURE_FORMAT_I, 1))
+					break;
 				t_base = sample_texel_rgba8(tile, tmem_instance, base_st);
 				if (sample_quad)
 				{
@@ -784,6 +818,8 @@ i16x4 sample_texture(TileInfo tile, uint tmem_instance, ivec2 st, bool tlut, boo
 				break;
 
 			default:
+				if (!HAS_TEXTURE(TEXTURE_FORMAT_I, 2) && !HAS_TEXTURE(TEXTURE_FORMAT_I, 3))
+					break;
 				t_base = sample_texel_ci32(tile, tmem_instance, base_st);
 				if (sample_quad)
 				{
