@@ -1,8 +1,18 @@
 diff --git a/ares/ares/ares.hpp b/ares/ares/ares.hpp
-index 1d82199..e395fa5 100644
+index 1d82199..8c36c90 100644
 --- a/ares/ares/ares.hpp
 +++ b/ares/ares/ares.hpp
-@@ -59,7 +59,11 @@ namespace ares {
+@@ -1,7 +1,9 @@
+ #pragma once
+ 
+ #include <libco/libco.h>
++#if !defined(__EMSCRIPTEN__)
+ #include <sljit.h>
++#endif
+ 
+ #include <vector>
+ #include <ranges>
+@@ -59,7 +61,11 @@ namespace ares {
    }
  
    namespace Video {
@@ -15,7 +25,7 @@ index 1d82199..e395fa5 100644
  
    namespace Constants {
 diff --git a/ares/ares/memory/fixed-allocator.cpp b/ares/ares/memory/fixed-allocator.cpp
-index 5d81810..bf1cd05 100644
+index 5d81810..8a406ef 100644
 --- a/ares/ares/memory/fixed-allocator.cpp
 +++ b/ares/ares/memory/fixed-allocator.cpp
 @@ -6,7 +6,11 @@
@@ -23,7 +33,7 @@ index 5d81810..bf1cd05 100644
  namespace ares::Memory {
  
 +#if defined(__EMSCRIPTEN__)
-+constexpr u32 fixedBufferSize = 2_MiB;  //only descriptors of RSP blocks live here
++constexpr u32 fixedBufferSize = 64_KiB;  //nothing uses it
 +#else
  constexpr u32 fixedBufferSize = 64_MiB;
 +#endif
@@ -146,15 +156,16 @@ index 5a4f9e8..8a96cdd 100644
    VFS::Pak pak;
    b1 pakDetectLatched;
 diff --git a/ares/n64/cpu/cpu.cpp b/ares/n64/cpu/cpu.cpp
-index 41964d4..c905c2b 100644
+index 41964d4..1e71a01 100644
 --- a/ares/n64/cpu/cpu.cpp
 +++ b/ares/n64/cpu/cpu.cpp
-@@ -1,9 +1,23 @@
+@@ -1,9 +1,24 @@
  #include <n64/n64.hpp>
 +#if defined(ARCHITECTURE_WASM)
 +#include <emscripten.h>
 +#include <unordered_map>
 +#include <unordered_set>
++#include <wasm.hpp>
 +#endif
  #include <nall/gdb/server.hpp>
  
@@ -173,7 +184,7 @@ index 41964d4..c905c2b 100644
  #include "context.cpp"
  #include "dcache.cpp"
  #include "tlb.cpp"
-@@ -16,9 +30,13 @@ CPU cpu;
+@@ -16,9 +31,13 @@ CPU cpu;
  #include "interpreter-scc.cpp"
  #include "interpreter-fpu.cpp"
  #include "interpreter-cop2.cpp"
@@ -187,7 +198,7 @@ index 41964d4..c905c2b 100644
  #include "debugger.cpp"
  #include "serialization.cpp"
  #include "disassembler.cpp"
-@@ -80,7 +98,8 @@ auto CPU::flushCount() -> void {
+@@ -80,7 +99,8 @@ auto CPU::flushCount() -> void {
    stepCount(clocks);
  }
  
@@ -197,7 +208,7 @@ index 41964d4..c905c2b 100644
    auto clocks = Thread::clock;
    auto counted = countClock;
    Thread::clock = 0;
-@@ -133,7 +152,7 @@ auto CPU::interruptPoll() -> void {
+@@ -133,7 +153,7 @@ auto CPU::interruptPoll() -> void {
    }
  }
  
@@ -206,7 +217,7 @@ index 41964d4..c905c2b 100644
    if(auto interrupts = scc.cause.interruptPending & scc.status.interruptMask) {
      if(scc.status.interruptEnable && !scc.status.exceptionLevel && !scc.status.errorLevel) {
        debugger.interrupt(scc.cause.interruptPending);
-@@ -162,18 +181,34 @@ auto CPU::instruction() -> bool {
+@@ -162,18 +182,34 @@ auto CPU::instruction() -> bool {
      auto block = recompiler.block(ipu.pc, access.paddr);
      if(block) {
        if(Thread::clock >= jitClockTarget) {
@@ -245,7 +256,7 @@ index 41964d4..c905c2b 100644
    auto data = fetch(access);
    if (!data) return true;
    pipeline.begin();
-@@ -185,6 +220,7 @@ auto CPU::instruction() -> bool {
+@@ -185,6 +221,7 @@ auto CPU::instruction() -> bool {
  }
  
  auto CPU::instructionPrologue(u64 address, u32 instruction) -> void {
@@ -253,7 +264,15 @@ index 41964d4..c905c2b 100644
    debugger.instruction(address, instruction);
  }
  
-@@ -228,8 +264,10 @@ auto CPU::power(bool reset) -> void {
+@@ -213,6 +250,7 @@ auto CPU::power(bool reset) -> void {
+   icache.power(reset);
+   dcache.power(reset);
+   for(auto& entry : tlb.entry) entry = {}, entry.synchronize();
++  tlb.forget();
+   tlb.physicalAddress = 0;
+   for(auto& r : ipu.r) r.u64 = 0;
+   ipu.lo.u64 = 0;
+@@ -228,8 +266,10 @@ auto CPU::power(bool reset) -> void {
    context.setMode();
  
    if constexpr(Accuracy::CPU::Recompiler) {
@@ -265,7 +284,7 @@ index 41964d4..c905c2b 100644
    }
  }
 diff --git a/ares/n64/cpu/cpu.hpp b/ares/n64/cpu/cpu.hpp
-index b51000d..cfb571f 100644
+index b51000d..60385aa 100644
 --- a/ares/n64/cpu/cpu.hpp
 +++ b/ares/n64/cpu/cpu.hpp
 @@ -1,5 +1,9 @@
@@ -325,7 +344,19 @@ index b51000d..cfb571f 100644
    } dcache{*this};
  
    //tlb.cpp: Translation Lookaside Buffer
-@@ -371,6 +392,7 @@ struct CPU : Thread {
+@@ -299,6 +320,11 @@ struct CPU : Thread {
+     auto store(u64 vaddr, bool noExceptions = false) -> PhysAccess;
+     auto store(u64 vaddr, const Entry& entry, bool noExceptions = false) -> maybe<PhysAccess>;
+ 
++    //Pages that were found lately, to read from and to write to. Whatever changes the TLB or the address space empties this.
++    struct Page { u64 vaddr = 1; u32 paddr = 0; bool cache = false; } pages[2][64];
++    auto known(u64 vaddr, bool write) -> Page& { return pages[write][vaddr >> 12 & 63]; }
++    auto forget() -> void { for(auto& list : pages) for(auto& page : list) page.vaddr = 1; }
++
+     struct TlbCache { ;
+       static constexpr int entries = 4;
+ 
+@@ -371,6 +397,7 @@ struct CPU : Thread {
    auto emuxException(u8 kind) -> void;
  
    template <u32 Size> auto readDebug(u64 vaddr) -> u64;
@@ -333,7 +364,7 @@ index b51000d..cfb571f 100644
    template <u32 Size> auto writeDebug(u64 vaddr, u64 data) -> bool;
  
    //serialization.cpp
-@@ -452,6 +474,12 @@ struct CPU : Thread {
+@@ -452,6 +479,12 @@ struct CPU : Thread {
      r64 lo;
      r64 hi;
      u64 pc;  //program counter
@@ -346,7 +377,7 @@ index b51000d..cfb571f 100644
    } ipu;
  
    //algorithms.cpp
-@@ -972,6 +1000,9 @@ struct CPU : Thread {
+@@ -972,6 +1005,9 @@ struct CPU : Thread {
    auto COP3() -> void;
    auto INVALID() -> void;
  
@@ -356,7 +387,7 @@ index b51000d..cfb571f 100644
    //recompiler.cpp, recompiler-fpu.cpp, recompiler-ipu.cpp
    struct Recompiler : recompiler::generic {
      CPU& self;
-@@ -1250,6 +1281,7 @@ struct CPU : Thread {
+@@ -1250,6 +1286,7 @@ struct CPU : Thread {
      std::vector<Section*> sections;
      std::vector<u8> sectionDirty;
    } recompiler{*this};
@@ -917,13 +948,27 @@ index 938ccbd..5825a0f 100644
    if(context.littleEndian()) {
      switch(vaddr & 3) {
 diff --git a/ares/n64/cpu/interpreter-scc.cpp b/ares/n64/cpu/interpreter-scc.cpp
-index c3d119b..987ffee 100644
+index c3d119b..c4932a3 100644
 --- a/ares/n64/cpu/interpreter-scc.cpp
 +++ b/ares/n64/cpu/interpreter-scc.cpp
-@@ -354,6 +354,10 @@ auto CPU::TLBWI() -> void {
+@@ -173,6 +173,12 @@ auto CPU::setControlRegister(n5 index, n64 data) -> void {
+     scc.count = data.bit(0,31) << 1;
+     break;
+   case 10:  //entryhi
++    if(scc.tlb.addressSpaceID != data.bit(0, 7)) {
++      tlb.forget();
++      #if defined(ARCHITECTURE_WASM)
++      recompiler.forgetPages();
++      #endif
++    }
+     scc.tlb.addressSpaceID            = data.bit( 0, 7);
+     scc.tlb.virtualAddress.bit(13,39) = data.bit(13,39);
+     scc.tlb.region                    = data.bit(62,63);
+@@ -354,6 +360,11 @@ auto CPU::TLBWI() -> void {
    }
    if(scc.index.tlbEntry >= TLB::Entries) return;
    devirtualizeCache = {};
++  tlb.forget();
 +  #if defined(ARCHITECTURE_WASM)
 +  recompiler.forgetPages();
 +  recompiler.leaveBlock();  //the code itself may be somewhere else now
@@ -931,10 +976,11 @@ index c3d119b..987ffee 100644
    tlb.entry[scc.index.tlbEntry] = scc.tlb;
    tlb.entry[scc.index.tlbEntry].synchronize();
    debugger.tlbWrite(scc.index.tlbEntry);
-@@ -366,6 +370,10 @@ auto CPU::TLBWR() -> void {
+@@ -366,6 +377,11 @@ auto CPU::TLBWR() -> void {
    u8 index = getControlRandom();
    if(index >= TLB::Entries) return;
    devirtualizeCache = {};
++  tlb.forget();
 +  #if defined(ARCHITECTURE_WASM)
 +  recompiler.forgetPages();
 +  recompiler.leaveBlock();  //the code itself may be somewhere else now
@@ -966,7 +1012,7 @@ index f362ef6..595c0ad 100644
  auto CPU::writeDebug(u64 vaddr, u64 data) -> bool {
    Thread dummyThread{};
 diff --git a/ares/n64/cpu/serialization.cpp b/ares/n64/cpu/serialization.cpp
-index 47051a4..fc12bf5 100644
+index 47051a4..816263f 100644
 --- a/ares/n64/cpu/serialization.cpp
 +++ b/ares/n64/cpu/serialization.cpp
 @@ -22,9 +22,15 @@ auto CPU::serialize(serializer& s) -> void {
@@ -985,6 +1031,78 @@ index 47051a4..fc12bf5 100644
    }
  
    for(auto& e : tlb.entry) {
+@@ -132,6 +138,7 @@ auto CPU::serialize(serializer& s) -> void {
+ 
+   s(cop2.latch);
+ 
++  tlb.forget();
+   if constexpr(Accuracy::CPU::Recompiler) {
+     recompiler.reset();
+   }
+diff --git a/ares/n64/cpu/tlb.cpp b/ares/n64/cpu/tlb.cpp
+index 3bec71e..a74b69d 100644
+--- a/ares/n64/cpu/tlb.cpp
++++ b/ares/n64/cpu/tlb.cpp
+@@ -18,18 +18,27 @@ auto CPU::TLB::load(u64 vaddr, const Entry& entry, bool noExceptions) -> maybe<P
+ }
+ 
+ auto CPU::TLB::load(u64 vaddr, bool noExceptions) -> PhysAccess {
++  auto& page = known(vaddr, false);
++  if(page.vaddr == (vaddr & ~0xfffull)) {
++    physicalAddress = page.paddr | vaddr & 0xfff;
++    return PhysAccess{true, page.cache, physicalAddress, vaddr};
++  }
++  auto remember = [&](PhysAccess access) -> PhysAccess {
++    if(access) page = {vaddr & ~0xfffull, access.paddr & ~0xfffu, access.cache};
++    return access;
++  };
+   for(auto& entry : this->tlbCache.entry) {
+     if(!entry.entry) continue;
+     if(auto match = load(vaddr, *entry.entry, noExceptions)) {
+       entry.frequency++;
+-      return *match;
++      return remember(*match);
+     }
+   }
+ 
+   for(auto& entry : this->entry) {
+     if(auto match = load(vaddr, entry, noExceptions)) {
+       this->tlbCache.insert(entry);
+-      return *match;
++      return remember(*match);
+     }
+   }
+ 
+@@ -68,18 +77,27 @@ auto CPU::TLB::store(u64 vaddr, const Entry& entry, bool noExceptions) -> maybe<
+ }
+ 
+ auto CPU::TLB::store(u64 vaddr, bool noExceptions) -> PhysAccess {
++  auto& page = known(vaddr, true);
++  if(page.vaddr == (vaddr & ~0xfffull)) {
++    physicalAddress = page.paddr | vaddr & 0xfff;
++    return PhysAccess{true, page.cache, physicalAddress, vaddr};
++  }
++  auto remember = [&](PhysAccess access) -> PhysAccess {
++    if(access) page = {vaddr & ~0xfffull, access.paddr & ~0xfffu, access.cache};
++    return access;
++  };
+   for(auto& entry : this->tlbCache.entry) {
+     if(!entry.entry) continue;
+     if(auto match = store(vaddr, *entry.entry)) {
+       entry.frequency++;
+-      return *match;
++      return remember(*match);
+     }
+   }
+ 
+   for(auto& entry : this->entry) {
+     if(auto match = store(vaddr, entry, noExceptions)) {
+       this->tlbCache.insert(entry);
+-      return *match;
++      return remember(*match);
+     }
+   }
+ 
 diff --git a/ares/n64/memory/io.hpp b/ares/n64/memory/io.hpp
 index 5119ee9..3084c90 100644
 --- a/ares/n64/memory/io.hpp
@@ -998,7 +1116,7 @@ index 5119ee9..3084c90 100644
  
    template<u32 Size>
 diff --git a/ares/n64/n64.hpp b/ares/n64/n64.hpp
-index e493fa3..e789029 100644
+index e493fa3..abc1c6e 100644
 --- a/ares/n64/n64.hpp
 +++ b/ares/n64/n64.hpp
 @@ -1,4 +1,10 @@
@@ -1027,7 +1145,7 @@ index e493fa3..e789029 100644
  #endif
  
 +#if defined(__EMSCRIPTEN__)
-+extern u32 webCount[3];  //CPU stops, RSP program changes, RSP blocks measured and hashed again
++extern u32 webCount[4];  //CPU stops, RSP program changes, RSP blocks looked up, starts of translated CPU code
 +#endif
 +
  namespace ares::Nintendo64 {
@@ -1166,174 +1284,67 @@ index c718ec2..c3157ec 100644
        value[1] = Memory::Writable::read<Word>(address | 0x04);
        value[2] = Memory::Writable::read<Word>(address | 0x08);
 diff --git a/ares/n64/rsp/dma.cpp b/ares/n64/rsp/dma.cpp
-index d49cbd6..d44296a 100644
+index d49cbd6..c50f248 100644
 --- a/ares/n64/rsp/dma.cpp
 +++ b/ares/n64/rsp/dma.cpp
-@@ -21,11 +21,11 @@ auto RSP::dmaTransferStart(Thread& thread) -> void {
+@@ -21,14 +21,19 @@ auto RSP::dmaTransferStart(Thread& thread) -> void {
    }
  }
  
 -auto RSP::dmaTransferStep() -> void {
 +PROFILE_NOINLINE auto RSP::dmaTransferStep() -> void {
++  #if defined(ARCHITECTURE_WASM)
++  bool quick = quickTransfer();
++  #else
++  bool quick = false;
++  #endif
    if(dma.busy.read) {
      if constexpr(Accuracy::RSP::Recompiler) {
        if(dma.current.pbusRegion) {
--        recompiler.invalidate(dma.current.pbusAddress, dma.current.length + 8);
-+        recompiler.invalidate();
+         recompiler.invalidate(dma.current.pbusAddress, dma.current.length + 8);
        }
      }
-     for(u32 i = 0; i <= dma.current.length; i += 8) {
-diff --git a/ares/n64/rsp/io.cpp b/ares/n64/rsp/io.cpp
-index 19bf547..1e270a2 100644
---- a/ares/n64/rsp/io.cpp
-+++ b/ares/n64/rsp/io.cpp
-@@ -71,7 +71,7 @@ auto RSP::ioRead(u32 address, Thread &thread) -> u32 {
- 
- auto RSP::writeWord(u32 address, u32 data, Thread& thread) -> void {
-   if(address <= 0x0403'ffff) {
--    if(address & 0x1000) return recompiler.invalidate(address & 0xfff), imem.write<Word>(address, data);
-+    if(address & 0x1000) return recompiler.invalidate(), imem.write<Word>(address, data);
-     else                 return dmem.write<Word>(address, data);
+-    for(u32 i = 0; i <= dma.current.length; i += 8) {
++    for(u32 i = 0; !quick && i <= dma.current.length; i += 8) {
+       if(dma.current.pbusRegion) {
+         u64 data = rdram.ram.read<Dual>(dma.current.dramAddress, RBusDevice::SP_DMA);
+         imem.write<Dual>(dma.current.pbusAddress, data);
+@@ -46,7 +51,7 @@ auto RSP::dmaTransferStep() -> void {
+     }
    }
-   return ioWrite(address, data, thread);
-diff --git a/ares/n64/rsp/recompiler.cpp b/ares/n64/rsp/recompiler.cpp
-index 93fd1c3..4a42d81 100644
---- a/ares/n64/rsp/recompiler.cpp
-+++ b/ares/n64/rsp/recompiler.cpp
-@@ -22,8 +22,9 @@ Block lifecycle
- 2) Block identity and reuse
-    - hash(): hashes IMEM bytes for the measured range.
-    - block(): combines IMEM hash + pipeline hash + start address.
--   - context[] is a direct PC-indexed cache; blocks hashset handles dedup.
--   - dirty mask invalidates overlapping cached blocks when IMEM changes.
-+   - programs[] keeps one PC-indexed table per content of IMEM; blocks hashset
-+     handles dedup between them.
-+   - a write to IMEM makes block() look for the table of the new content.
- 
- 3) Block emission and finalization
-    - emit(): builds host code with beginFunction()/endFunction().
-@@ -281,52 +282,66 @@ auto RSP::Recompiler::ConstRegs::track(u32 instruction, u32 pc) -> void {
-   }
- }
- 
--auto RSP::Recompiler::block(u12 address) -> Block* {
--  auto contextIndex = [&](u12 address, u32 callInstructionPrologue) -> u32 {
--    return callInstructionPrologue * 1024 + (address >> 2);
--  };
-+PROFILE_NOINLINE auto RSP::Recompiler::findProgram() -> Program* {
-+  #if defined(__EMSCRIPTEN__)
-+  webCount[1]++;
-+  #endif
-+  u64 hashcode = XXH3_64bits(self.imem.data, self.imem.size);
-+  auto oldest = &programs[0];
-+  for(auto& program : programs) {
-+    if(program.lastUsed && program.hashcode == hashcode) {
-+      program.lastUsed = ++programUses;
-+      return &program;
-+    }
-+    if(program.lastUsed < oldest->lastUsed) oldest = &program;
-+  }
-+  oldest->reset(hashcode);
-+  oldest->lastUsed = ++programUses;
-+  return oldest;
-+}
- 
--  if(dirty) {
--    for(u32 callInstructionPrologue : range(2)) {
--      u12 pc = 0;
--      for(u32 n : range(1024)) {
--        auto& block = context[callInstructionPrologue * 1024 + n];
--        if(block && (dirty & mask(pc, block->size)) != 0) {
--          block = nullptr;
--        }
--        pc += 4;
--      }
--    }
--    dirty = 0;
--  }
-+PROFILE_NOINLINE auto RSP::Recompiler::block(u12 address) -> Block* {
-+  if(!program) program = findProgram();
- 
-   bool traceMode = self.debugger.tracer.instruction->enabled();
-   bool callInstructionPrologue = traceMode;
--  u32 index = contextIndex(address, callInstructionPrologue);
--  if(auto block = context[index]) return block;
--
-+  u32 index = address >> 2;
-+  //The first instructions of a block may stall on what ran before it, so its timing depends on the state
-+  //it is entered in. Taking whichever variant came first would make timing depend on history.
-+  auto key = self.pipeline.key();
-+  for(u32 n = program->first[index]; n;) {
-+    auto& entry = program->entries[n - 1];
-+    if(entry.key == key && entry.callInstructionPrologue == callInstructionPrologue) return entry.block;
-+    n = entry.next;
-+  }
-+
-+  #if defined(__EMSCRIPTEN__)
-+  webCount[2]++;
-+  #endif
-   auto size = measure(address);
-   auto hashcode = hash(address, size);
-   hashcode ^= self.pipeline.hash();
-   hashcode ^= address;
-   hashcode ^= callInstructionPrologue ? 0x6a09e667f3bcc909ull : 0;
- 
-+  //the same code may have been translated for another program already
-   BlockHashPair pair;
-   pair.hashcode = hashcode;
-+  Block* block = nullptr;
-   if(auto result = blocks.find(pair)) {
--    return context[index] = result->block;
--  }
--
--  auto block = emit(address, callInstructionPrologue);
--  assert(block->size == size);
--  memory::jitprotect(true);
--
--  pair.block = block;
--  if(auto result = blocks.insert(pair)) {
--    return context[index] = result->block;
-+    block = result->block;
-+  } else {
-+    block = emit(address, callInstructionPrologue);
-+    assert(block->size == size);
-+    memory::jitprotect(true);
-+    pair.block = block;
-+    if(!blocks.insert(pair)) throw;  //should never occur
-+    if(!program) program = findProgram();  //emit() dropped everything to make room
-   }
- 
--  throw;  //should never occur
-+  program->entries.push_back({block, key, callInstructionPrologue, program->first[index]});
-+  program->first[index] = program->entries.size();
-+  return block;
- }
- 
- #define IpuReg(r) sreg(1), offsetof(IPU, r)
-@@ -339,7 +354,7 @@ auto RSP::Recompiler::block(u12 address) -> Block* {
- #define ProfileReg(x) mem(sreg(0), offsetof(RSP, profile) + offsetof(Profile, x))
- #define RecompilerReg(x) mem(sreg(0), offsetof(RSP, recompiler) + offsetof(Recompiler, x))
- #define R0        IpuReg(r[0])
--#if defined(ARCHITECTURE_AMD64) || defined(ARCHITECTURE_ARM64)
-+#if defined(ARCHITECTURE_AMD64) || defined(ARCHITECTURE_ARM64) || defined(ARCHITECTURE_WASM)
-   #define RSP_JIT_SUPPORTS_MISALIGNED_MEMORY_ACCESSES 1
- #else
-   #define RSP_JIT_SUPPORTS_MISALIGNED_MEMORY_ACCESSES 0
-@@ -356,6 +371,9 @@ auto RSP::Recompiler::emit(u12 address, bool callInstructionPrologue) -> Block*
- 
-   auto block = (Block*)allocator.acquire(sizeof(Block));
-   beginFunction(3, 4);
-+  #if defined(ARCHITECTURE_WASM)
-+  compiler->args[0] = (u32)(uintptr_t)&self; compiler->args[1] = (u32)(uintptr_t)&self.ipu; compiler->args[2] = (u32)(uintptr_t)&self.vpu;
-+  #endif
-   u32 deferredClocks = 0;
-   bool emitHomebrewMetrics = system.homebrewMode;
-   mov32(RecompilerReg(slowPathFlushedClocks), imm(0));
+   if(dma.busy.write) {
+-    for(u32 i = 0; i <= dma.current.length; i += 8) {
++    for(u32 i = 0; !quick && i <= dma.current.length; i += 8) {
+       if(dma.current.pbusRegion) {
+         u64 data = imem.read<Dual>(dma.current.pbusAddress);
+         rdram.ram.write<Dual>(dma.current.dramAddress, data, RBusDevice::SP_DMA);
 diff --git a/ares/n64/rsp/rsp.cpp b/ares/n64/rsp/rsp.cpp
-index b743688..1a45fac 100644
+index b743688..e066db0 100644
 --- a/ares/n64/rsp/rsp.cpp
 +++ b/ares/n64/rsp/rsp.cpp
-@@ -30,14 +30,16 @@ auto RSP::unload() -> void {
+@@ -1,4 +1,9 @@
+ #include <n64/n64.hpp>
++#if defined(__EMSCRIPTEN__)
++#include <map>
++#include <unordered_map>
++#include <wasm.hpp>
++#endif
+ 
+ namespace ares::Nintendo64 {
+ 
+@@ -10,7 +15,11 @@ RSP rsp;
+ #include "interpreter-ipu.cpp"
+ #include "interpreter-scc.cpp"
+ #include "interpreter-vpu.cpp"
++#if defined(ARCHITECTURE_WASM)
++#include <translate-rsp.cpp>
++#else
+ #include "recompiler.cpp"
++#endif
+ #include "debugger.cpp"
+ #include "serialization.cpp"
+ #include "disassembler.cpp"
+@@ -30,15 +39,23 @@ auto RSP::unload() -> void {
    node.reset();
  }
  
@@ -1352,35 +1363,72 @@ index b743688..1a45fac 100644
 +      profile.cycles += clocks;
 +      profile.haltedCycles += clocks;
      } else {
++      #if defined(ARCHITECTURE_WASM)
++      if(recompiler.enabled) {
++        if(branch.state) interpretOdd(); else recompiler.run();
++        continue;
++      }
++      #endif
        instruction();
      }
-@@ -46,8 +48,14 @@ auto RSP::main() -> void {
+ 
+@@ -46,11 +63,24 @@ auto RSP::main() -> void {
    }
  }
  
 -auto RSP::instruction() -> void {
-+#if defined(BLOCK_TRACE)
-+extern u32 blockTrace[1 << 22][4]; extern u32 blockTraceLength;
-+#endif
++//A branch in the delay slot of another, one instruction after the other until all is over.
++auto RSP::interpretOdd() -> void {
++  do {
++    auto clock = Thread::clock;
++    if(!branch.state) branch.nextpc = u12(ipu.pc + 4);
++    instruction();
++    dmaStep(Thread::clock - clock);
++  } while(branch.state && Thread::clock < 0 && !status.halted);
++}
++
 +PROFILE_NOINLINE auto RSP::instruction() -> void {
++  #if !defined(ARCHITECTURE_WASM)
    if(Accuracy::RSP::Recompiler && recompiler.enabled) {
-+    #if defined(BLOCK_TRACE)
-+    if(blockTraceLength < 1 << 22) { auto& e = blockTrace[blockTraceLength++]; e[0] = 3; e[1] = ipu.pc; e[2] = Thread::clock; e[3] = pipeline.hash(); }
-+    #endif
      auto block = recompiler.block(ipu.pc);
      block->execute(*this);
-   } else {
+-  } else {
++  } else
++  #endif
++  {
+     pipeline.dblIssueCount = 0;
+     u32 instruction = imem.read<Word>(ipu.pc);
+     instructionPrologue(instruction);
+@@ -165,8 +195,10 @@ auto RSP::power(bool reset) -> void {
+   }
+ 
+   if constexpr(Accuracy::RSP::Recompiler) {
++    #if !defined(ARCHITECTURE_WASM)
+     auto buffer = ares::Memory::FixedAllocator::get().tryAcquire(1_MiB);
+     recompiler.allocator.resize(1_MiB, bump_allocator::executable, buffer);
++    #endif
+     recompiler.reset();
+   }
+ 
 diff --git a/ares/n64/rsp/rsp.hpp b/ares/n64/rsp/rsp.hpp
-index 3f05ea5..fd2652f 100644
+index 3f05ea5..b43a379 100644
 --- a/ares/n64/rsp/rsp.hpp
 +++ b/ares/n64/rsp/rsp.hpp
-@@ -195,6 +195,19 @@ struct RSP : Thread, Memory::RCP<RSP> {
+@@ -116,6 +116,7 @@ struct RSP : Thread, Memory::RCP<RSP> {
+   auto main() -> void;
+ 
+   auto instruction() -> void;
++  auto interpretOdd() -> void;
+   auto instructionPrologue(u32 instruction) -> void;
+   auto instructionBranchEpilogue() -> s32;
+   template<bool Recompiled> auto instructionEpilogue(u32 clocks) -> s32;
+@@ -195,6 +196,19 @@ struct RSP : Thread, Memory::RCP<RSP> {
        return hash.value();
      }
  
 +    //everything about the instructions before that can change the timing of those that follow
 +    struct Key {
-+      u32 word[8];
++      u32 word[8] = {};
 +      auto operator==(const Key& k) const -> bool {
 +        u32 d = 0; for(u32 n = 0; n < 8; n++) d |= word[n] ^ k.word[n];
 +        return !d;
@@ -1394,89 +1442,32 @@ index 3f05ea5..fd2652f 100644
      auto begin() -> void {
        clocks = 0;
        stallCount = 0;
-@@ -632,6 +645,28 @@ struct RSP : Thread, Memory::RCP<RSP> {
-       u64 hashcode;
-     };
+@@ -265,6 +279,7 @@ struct RSP : Thread, Memory::RCP<RSP> {
+   auto dmaStep(u32 clocks) -> void;
+   auto dmaTransferStart(Thread& thread) -> void;
+   auto dmaTransferStep() -> void;
++  auto quickTransfer() -> bool;
  
-+    //Which block starts at which address, for one content of IMEM. Games switch between a handful of programs and
-+    //overlays, often many times per frame, so the tables of the last ones are kept instead of being filled again.
-+    struct Program {
-+      struct Entry {
-+        Block* block;
-+        Pipeline::Key key;  //state of the pipeline at the start, on which the timing of the block depends
-+        bool callInstructionPrologue;
-+        u32 next;           //the same address entered in another state: index into entries plus one
-+      };
-+
-+      auto reset(u64 hashcode) -> void {
-+        this->hashcode = hashcode;
-+        first.fill();
-+        entries.clear();
-+      }
-+
-+      u64 hashcode = 0;
-+      u64 lastUsed = 0;  //0: never
-+      array<u32[1024]> first;
-+      std::vector<Entry> entries;
-+    };
-+
-     struct SlowPath {
-       sljit_jump* enter = nullptr;
-       sljit_label* resume = nullptr;
-@@ -647,18 +682,23 @@ struct RSP : Thread, Memory::RCP<RSP> {
-     };
+   //io.cpp
+   auto readWord(u32 address, Thread& thread) -> u32;
+@@ -604,6 +619,9 @@ struct RSP : Thread, Memory::RCP<RSP> {
  
-     auto reset() -> void {
--      context.fill();
-+      #if defined(ARCHITECTURE_WASM)
-+      webjit_reset();
-+      #endif
-+      for(auto& program : programs) program.lastUsed = 0;
-+      program = nullptr;
-       blocks.reset();
--      dirty = 0;
-     }
+   auto INVALID() -> void;
  
--    auto invalidate(u12 address, u12 size = 1) -> void {
--      dirty |= mask(address, size);
-+    //IMEM was written to: look for the table of its new content before the next block
-+    auto invalidate() -> void {
-+      program = nullptr;
-     }
++  #if defined(ARCHITECTURE_WASM)
++  #include <translate-rsp.hpp>
++  #else
+   //recompiler.cpp
+   struct Recompiler : recompiler::generic {
+     RSP& self;
+@@ -719,6 +737,7 @@ struct RSP : Thread, Memory::RCP<RSP> {
+     std::vector<HaltSlowPath> haltSlowPaths;
+     std::vector<SlowPath> slowPaths;
+   } recompiler{*this};
++  #endif
  
-     auto measure(u12 address) -> u12;
-     auto hash(u12 address, u12 size) -> u64;
- 
-+    auto findProgram() -> Program*;
-     auto block(u12 address) -> Block*;
- 
-     auto emit(u12 address, bool callInstructionPrologue) -> Block*;
-@@ -670,22 +710,13 @@ struct RSP : Thread, Memory::RCP<RSP> {
-     auto emitLWC2(u32 instruction, u32 pc, bool delaySlot, bool emitSlowPath, u32 slowPathClocks) -> void;
-     auto emitSWC2(u32 instruction, u32 pc, bool delaySlot, bool emitSlowPath, u32 slowPathClocks) -> void;
- 
--    static auto mask(u12 address, u12 size) -> u64 {
--      //1 bit per 64 bytes
--      u6 s = address >> 6;
--      u6 e = address + size - 1 >> 6;
--      u64 smask = ~0ull << s;
--      u64 emask = ~0ull >> 63 - e;
--      //handle wraparound
--      return s <= e ? smask & emask : smask | emask;
--    }
--
-     bool enabled = false;
-     Pipeline pipeline;
-     bump_allocator allocator;
--    array<Block*[2048]> context;
-     hashset<BlockHashPair> blocks;
--    u64 dirty;
-+    Program programs[64];
-+    Program* program = nullptr;  //of what is in IMEM now
-+    u64 programUses = 0;
-     u32 slowPathFlushedClocks = 0;
-     struct ConstRegs {
-       u32 mask;
+   struct Disassembler {
+     RSP& self;
 diff --git a/ares/n64/system/system.cpp b/ares/n64/system/system.cpp
 index 25b26ef..1d45ff1 100644
 --- a/ares/n64/system/system.cpp
@@ -1799,66 +1790,18 @@ index 014e6a8..766eccb 100644
  
  #include <nall/intrinsics.hpp>
  #include <nall/stdint.hpp>
-diff --git a/nall/nall/recompiler/generic/encoder-calls.hpp b/nall/nall/recompiler/generic/encoder-calls.hpp
-index 91c300e..5e2c3f0 100644
---- a/nall/nall/recompiler/generic/encoder-calls.hpp
-+++ b/nall/nall/recompiler/generic/encoder-calls.hpp
-@@ -10,6 +10,10 @@
-         u64 pointer;
-       } cast{function};
-       data = cast.pointer;
-+      #if defined(ARCHITECTURE_WASM)
-+      data = (u32)data;
-+      webjit_signature(data, webjit::signature<R, P...>());
-+      #endif
-     }
-     template<typename C, typename R, typename... P> explicit imm64(auto (C::*function)(P...) const -> R) {
-       union force_cast_ub {
-@@ -17,6 +21,10 @@
-         u64 pointer;
-       } cast{function};
-       data = cast.pointer;
-+      #if defined(ARCHITECTURE_WASM)
-+      data = (u32)data;
-+      webjit_signature(data, webjit::signature<R, P...>());
-+      #endif
-     }
-     u64 data;
-   };
 diff --git a/nall/nall/recompiler/generic/generic.hpp b/nall/nall/recompiler/generic/generic.hpp
-index b032bd5..a888c3e 100644
+index b032bd5..e907306 100644
 --- a/nall/nall/recompiler/generic/generic.hpp
 +++ b/nall/nall/recompiler/generic/generic.hpp
-@@ -5,7 +5,11 @@
- #if defined(SLJIT)
- namespace nall::recompiler {
-   struct generic {
--    static constexpr bool supported = Architecture::amd64 | Architecture::arm64 | Architecture::ppc64 | Architecture::rv64;
-+    static constexpr bool supported = Architecture::amd64 | Architecture::arm64 | Architecture::ppc64 | Architecture::rv64
-+      #if defined(ARCHITECTURE_WASM)
-+      | Architecture::wasm
-+      #endif
-+      ;
- 
-     bump_allocator& allocator;
-     sljit_compiler* compiler = nullptr;
-@@ -34,10 +38,16 @@ namespace nall::recompiler {
-     }
- 
-     auto endFunction() -> u8* {
-+      #if defined(ARCHITECTURE_WASM)
-+      auto index = webjit_finish(compiler);
-+      resetCompiler();
-+      return (u8*)(uintptr_t)index;
-+      #else
-       u8* code = (u8*)sljit_generate_code(compiler, 0, &allocator);
-       allocator.reserve(sljit_get_generated_code_size(compiler));
-       resetCompiler();
-       return code;
-+      #endif
-     }
- 
-     auto resetCompiler() -> void {
+@@ -71,4 +71,7 @@ namespace nall::recompiler {
+     #include "encoder-calls.hpp"
+   };
+ }
++#elif defined(ARCHITECTURE_WASM)
++//what translates code to WebAssembly is no part of ares
++namespace nall::recompiler { struct generic { static constexpr bool supported = true; }; }
+ #endif
 diff --git a/nall/nall/soft-fpu.hpp b/nall/nall/soft-fpu.hpp
 new file mode 100644
 index 0000000..f63af19

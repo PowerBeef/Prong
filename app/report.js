@@ -83,7 +83,7 @@ const Report = {
         'Code translated',
         `${count(m.blocks)} blocks, ${megabytes(m.bytes)}, ${megabytes(r.inUse)} in use, ${count(r.reused)} parts kept from before`,
       ],
-      ['Processor stops', `${each(m.stops)} a picture`],
+      ['Processor stops', `${each(m.stops)} a picture, code started ${each(m.starts)} times`],
       ['RSP code looked up', `${each(m.lookups)} times a picture, ${each(m.programs)} changes`],
       ['Waits for the graphics', `${count(m.waits)}, ${ms(m.readbackMs)} in all${m.again ? `, ${count(m.again)} run again` : ''}`],
       ['Sent to the graphics', `${megabytes(m.sent / r.seconds)} a second in ${count(m.submits / r.seconds)} parts`],

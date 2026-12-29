@@ -1,8 +1,9 @@
 // The console's code runs in two ways: interpreted, or translated to WebAssembly. Which one it is may never show.
 // 1. Random pieces of code from random states run interpreted in one core and translated in another.
-// 2. Bumper Stars runs interpreted only, translated at the first run of everything, as usual, with next to no room for
+// 2. The same with random programs for the RSP. There, every instruction is also compared with ares' own interpreter.
+// 3. Bumper Stars runs interpreted only, translated at the first run of everything, as usual, with next to no room for
 //    code, and with the code kept from a session before. The console has to be the same at every stop.
-// translate.cjs [pieces] [seed]
+// translate.cjs [pieces] [seed] [programs for the RSP]
 const fs = require('fs');
 const path = require('path');
 const { startCore } = require('../../core/gpu.js');
@@ -10,7 +11,7 @@ const { startCore } = require('../../core/gpu.js');
 const root = path.join(__dirname, '../..');
 const wasmBinary = fs.readFileSync(path.join(root, 'core/out/core.wasm'));
 const rom = fs.readFileSync(path.join(root, 'demo/bumper.z64'));
-const [pieces = 20000, start = 1] = process.argv.slice(2).map(Number);
+const [pieces = 20000, start = 1, programs = 10000] = process.argv.slice(2).map(Number);
 let bad = 0;
 
 async function open() {
@@ -115,6 +116,80 @@ async function random() {
   bad += differ;
 }
 
+// ---- random programs for the RSP ----
+const scalar = () => (below(5) ? 1 + below(10) : below(32));
+const vector = () => (below(4) ? below(10) : below(32));
+const compute = f => word(18, 16 + below(16), vector(), vector() * 2048 + vector() * 64 + f);
+const transfer = (op, kind) => word(op, scalar(), vector(), kind * 2048 + (below(2) ? 0 : below(16)) * 128 + below(128));
+const move = kind => word(18, kind, scalar(), vector() * 2048 + below(16) * 128);
+const Whole = [0, 1, 2, 3, 4, 5, 6, 7, 32, 33, 34, 35, 36, 37, 38, 39, 40, 42, 43];
+const RspKinds = [
+  [9, () => compute(below(64))],
+  [4, () => transfer(one([50, 58]), below(12))],
+  [1, () => move(one([0, 2, 4, 6]))],
+  [2, () => word(0, scalar(), scalar(), scalar() * 2048 + below(32) * 64 + one(Whole))],
+  [2, () => word(8 + below(8), scalar(), scalar(), below(65536))],
+  [1, () => word(one([32, 33, 35, 36, 37, 39, 40, 41, 43]), scalar(), scalar(), below(3) ? below(64) * 4 : below(65536))],
+];
+const RspLots = RspKinds.flatMap(([weight, make]) => Array(weight).fill(make));
+// reads and writes of the control registers, which start transfers and stop the RSP
+const control = () =>
+  below(3) ? word(16, 0, scalar(), one([0, 1, 2, 3, 4, 5, 6, 7, 11, 12]) * 2048) : word(16, 4, scalar(), one([0, 1, 2, 4, 7]) * 2048);
+function rspBranch(length, at) {
+  const to = (below(at + 6) - at + 1) & 0xffff;
+  const kind = below(12);
+  if (kind < 6) return word(4 + below(4), scalar(), kind < 4 ? scalar() : 0, to);
+  if (kind < 8) return word(1, scalar(), one([0, 1, 16, 17]), to);
+  if (kind < 10) return word(2 + below(2), 0, 0, below(length));
+  return kind == 10 ? word(0, below(2) ? 31 : scalar(), 0, 8) : word(0, scalar(), 0, scalar() * 2048 + 9);
+}
+function program() {
+  const length = 3 + below(50);
+  const code = [];
+  while (code.length < length) {
+    if (code.length && !below(6)) code.push(rspBranch(length, code.length));
+    code.push(below(60) ? one(RspLots)() : control());
+  }
+  return [...code, 0x0000000d, 0]; // break
+}
+
+async function randomRsp() {
+  const Interpreted = 0;
+  const Translated = 1;
+  const Ares = 2;
+  const core = await open();
+  for (let i = 0; i < 30; i++) core._web_run();
+  const at = core._web_state_data(16384) >>> 0;
+  // Where ares' interpreter stops, it leaves its notes on the pipeline in another form, so they are left out.
+  const run = (code, from, way, against) => {
+    core.HEAPU32.set(code, at >> 2);
+    core._web_trial_rsp(at, code.length, from, way, at + 8192);
+    const all = [...core.HEAPU32.slice((at + 8192) >> 2, (at + 9216) >> 2)];
+    return (way == Ares || against == Ares ? all.fill(0, 197, 209) : all).join(' ');
+  };
+  let failed = 0;
+  const compare = (code, first, second) => {
+    const from = 1 + below(0x7ffffffe);
+    if (run(code, from, first, second) == run(code, from, second, first)) return 0;
+    if (++failed <= 5) console.log('FAIL state', from, 'program', code.map(w => w.toString(16).padStart(8, '0')).join(' '));
+    return 1;
+  };
+  let differ = 0;
+  for (let i = 0; i < programs; i++) differ += compare(program(), Interpreted, Translated);
+  console.log(programs, 'random programs for the RSP,', differ, 'differ');
+  const each = [
+    ...Array.from({ length: 64 }, (_, f) => () => compute(f)),
+    ...Array.from({ length: 24 }, (_, n) => () => transfer(n & 1 ? 50 : 58, n >> 1)),
+    ...[0, 2, 4, 6].map(kind => () => move(kind)),
+    ...RspKinds.slice(3).map(([, make]) => make),
+  ];
+  const times = Math.ceil(programs / each.length);
+  let wrong = 0;
+  for (const make of each) for (let i = 0; i < times; i++) wrong += compare([make(), 0x0000000d, 0], Ares, Translated);
+  console.log(each.length, 'kinds of RSP instructions,', times, "times each against ares' interpreter,", wrong, 'differ');
+  bad += differ + wrong;
+}
+
 // ---- a whole game ----
 const hand = i => (i % 97 < 5 ? 0x10000000 : i % 40 < 6 ? 0x80000000 : 0) + (((Math.floor(i / 25) * 37) % 128) << 8);
 async function play(core, fields = 900) {
@@ -161,6 +236,7 @@ async function game() {
 
 (async () => {
   await random();
+  await randomRsp();
   await game();
   console.log(bad ? 'FAIL' : 'Both ways are the same');
   process.exit(bad ? 1 : 0);

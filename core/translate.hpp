@@ -33,6 +33,7 @@ struct Recompiler {
       Check   = 1 << 2,  //... of a conditional one: if it isn't taken, time may be up
       Dynamic = 1 << 3,  //... of a jump to a register
       Endless = 1 << 4,  //jumps to itself
+      Loose   = 1 << 5,  //may change what code means, so it isn't known which block follows
     };
     u32 instruction;
     u32 before;   //clocks from the start of the window to here, if everything takes the quick way
@@ -109,7 +110,13 @@ struct Recompiler {
 
   auto reset() -> void;
   auto unlink(u32 index) -> void;
-  auto forgetPages() -> void { for(auto& page : pages) page.vaddr = 1; }
+  //Other code may be at an address that is looked up in the TLB.
+  auto forgetPages() -> void {
+    for(auto& page : pages) page.vaddr = 1;
+    for(auto jump : mapped) if(isMapped(jump->address)) jump->address = Nowhere;
+    mapped.clear();
+  }
+  static auto isMapped(u32 vaddr) -> bool { return vaddr >> 30 != 2; }
   auto key() -> u32;
   auto block(u64 vaddr, u32 address) -> Block*;
   auto follow(u64 vaddr, const Window& from) -> Block*;
@@ -148,6 +155,11 @@ struct Recompiler {
   u32 activeSection = Never;
   Window* active = nullptr;
   struct Quick { u64 vaddr = 1; u32 address = 0, key = 0; Block* block = nullptr; } quick[4096];
+  //Where functions find each other without coming back here. What is in this table can be entered as it is: whatever
+  //takes that away, like a write to the code or a new entry in the TLB, removes it.
+  enum : u32 { Nowhere = 1 };
+  struct Jump { u32 address = Nowhere, key = 0, function = 0, entry = 0; Window* window = nullptr; u32 section = 0; s32 before = 0; u32 padding = 0; } jumps[4096];
+  std::vector<Jump*> mapped;
   struct Page { u64 vaddr = 1; u32 address = 0; u8 space = 0; } pages[64];  //where mapped code is
   u64 keyInputs[3] = {};
   u32 keyValue = 0, keyOther = ~0u;

@@ -114,6 +114,7 @@ function count(core) {
     if (core._web_load(0, 1)) return null;
     core._web_recompiler(1);
     core._web_idle(skipIdle);
+    if (name.startsWith('RSPTest')) core._web_threshold(1); // they run everything once, and it is to be translated
     core._web_power();
     for (let i = 0; i < Fields; i++) {
       core._web_run();

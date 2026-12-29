@@ -101,7 +101,10 @@ The core tests need Node 24 with `--experimental-wasm-jspi` for the way that pho
 
 ## How the console's code runs
 
-The main processor's code is interpreted first. What runs 16 times is translated to WebAssembly (`core/translate.cpp`), a few blocks at a time, with about 30 to 40 bytes for an instruction. Which of the two ways a block runs never shows in what the console does, so two players may differ in it. When you leave a game, its translated code is kept in the browser, up to 8 MB, and the next start uses it again. The RSP's code goes through ares' own recompiler, with a WebAssembly back end behind the interface of sljit (`core/sljit.cpp`).
+The code of both processors is interpreted first. What runs 16 times is translated to WebAssembly. Which of the two ways it runs never shows in what the console does, so two players may differ in it.
+
+- **The main processor** (`core/translate.cpp`): a few blocks at a time become one function, with about 30 to 40 bytes for an instruction. One function leads straight to the next. When you leave a game, its translated code is kept in the browser, up to 8 MB, and the next start uses it again.
+- **The RSP** (`core/translate-rsp.cpp`): everything that has run of a program becomes one function, with the vector instructions written as WebAssembly's own. The time that each instruction takes only depends on the code, so it is worked out once. The last 64 programs are kept.
 
 ## How accurate it is
 
@@ -111,6 +114,6 @@ The main processor's code is interpreted first. What runs 16 times is translated
 
 ## Licence and credits
 
-Prong's own code is under the [ISC licence](LICENSE), like ares. It stands on [ares](https://github.com/ares-emulator/ares), [paraLLEl-RDP](https://github.com/Themaister/parallel-rdp), [sljit](https://github.com/zherczeg/sljit) and the fonts Unbounded and Onest. The full list and all licence texts are in [`app/licences.txt`](app/licences.txt).
+Prong's own code is under the [ISC licence](LICENSE), like ares. It stands on [ares](https://github.com/ares-emulator/ares), [paraLLEl-RDP](https://github.com/Themaister/parallel-rdp) and the fonts Unbounded and Onest. The full list and all licence texts are in [`app/licences.txt`](app/licences.txt).
 
 Prong is not connected with Nintendo. Nintendo 64 is a trademark of Nintendo.

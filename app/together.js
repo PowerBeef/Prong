@@ -361,9 +361,11 @@ async function hostRoom(game) {
     }
   });
   await room.meet(code).catch(error => {
-    if (Net.room == room) togetherSheet(game);
+    if (Net.room != room) return;
+    togetherSheet(game);
     throw error;
   });
+  if (Net.room != room) return; // the sheet was closed in the meantime
   Net.view = () => {
     const ready = room.live().filter(p => p.info.game == Net.game.id && sameEngine(p)).length,
       seats = [room.id, ...room.live().map(p => p.id)];
@@ -418,9 +420,11 @@ async function joinRoom(code) {
     }
   });
   await room.meet(code).catch(error => {
-    if (Net.room == room) togetherSheet();
+    if (Net.room != room) return;
+    togetherSheet();
     throw error;
   });
+  if (Net.room != room) return; // the sheet was closed in the meantime
   Net.view = () => guestView(room);
   Net.view();
   setTimeout(() => {

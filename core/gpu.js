@@ -731,28 +731,6 @@ async function startCore(factory, options, gpu) {
   core.memory = memory;
   core.jspi = jspi && !!gpu;
   Object.assign(core, calls);
-  // Collects freshly compiled blocks into larger modules, in the background.
-  let merging = false;
-  core.mergeModules = async (minimum = 64, lock = work => work()) => {
-    if (merging) return;
-    const p = core._web_jit_merge(minimum, 256) >>> 0;
-    if (!p) return;
-    merging = true;
-    try {
-      const count = core._web_jit_merge_size(1),
-        bytes = core.HEAPU8.slice(p, p + core._web_jit_merge_size(0));
-      const { instance } = await WebAssembly.instantiate(bytes, { e: { m: core.memory, t: core.wasmTable } });
-      await lock(() => {
-        for (let i = 0; i < count; i++) {
-          const slot = core._web_jit_merged(i);
-          if (slot) core.wasmTable.set(slot, instance.exports['f' + (i || '')]);
-        }
-      });
-    } finally {
-      await lock(() => core._web_jit_merge_end());
-      merging = false;
-    }
-  };
   // Translated code from one session to the next. What one build of the core made fits no other.
   core.keepCode = (limit = 8 << 20) => {
     const n = core._web_code_save(limit),
@@ -770,7 +748,7 @@ async function startCore(factory, options, gpu) {
       return n ? core.HEAPU8.slice(p, p + n) : null;
     });
     if (!module) return 0;
-    const own = { m: core.memory };
+    const own = { m: core.memory, t: core.wasmTable };
     for (let i = 0, f; (f = core._web_code_helper(i)); i++) own[i] = core.wasmTable.get(f);
     const made = await WebAssembly.instantiate(module, { e: own }).catch(error => console.warn('kept code', error));
     return lock(() => {

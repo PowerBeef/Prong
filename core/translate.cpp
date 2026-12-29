@@ -268,6 +268,7 @@ auto CPU::Recompiler::reset() -> void {
   sections.clear(); sections.resize(SectionCount);
   sectionDirty.assign(SectionCount, 0);
   for(auto& q : quick) q.vaddr = 1;
+  for(auto& jump : jumps) jump.address = Nowhere;
   forgetPages();
   for(auto window : wanted) window->queued = false;
   wanted.clear(); waited = 0;
@@ -292,7 +293,11 @@ auto CPU::Recompiler::key() -> u32 {
 //The code in this section may have changed: every block has to be looked up again before it runs.
 auto CPU::Recompiler::unlink(u32 index) -> void {
   sectionDirty[index] = 1;
-  if(sections[index]) for(auto list : sections[index]->blocks) for(auto block = list; block; block = block->next) block->linked = false;
+  if(sections[index]) for(auto list : sections[index]->blocks) for(auto block = list; block; block = block->next) {
+    block->linked = false;
+    u32 vaddr = block->window->vaddr + block->index * 4;
+    if(auto& jump = jumps[vaddr >> 2 & 0xfff]; jump.window == block->window) jump.address = Nowhere;
+  }
 }
 
 //Finds the block at an address the running code goes on to, if that can be told without raising an exception.
@@ -417,6 +422,7 @@ auto CPU::Recompiler::plan(u64 vaddr, u32 address, u32 key, const u32* words) ->
     auto& slot = ops[n + 1];
     slot.flags |= Op::Delay | (jump ? 0 : Op::Check) | (known ? 0 : Op::Dynamic);
     slot.target = target * 4;
+    if(info[n + 1].jitStateKeyMayChange() || info[n + 1].countCompareWrite()) slot.flags |= Op::Loose;
   }
 
   u32 before = 0;
@@ -464,35 +470,46 @@ auto CPU::Recompiler::run(Block* block) -> void {
     }
 
     entered = true;
+    if(onward) {
+      u32 vaddr = window.vaddr + block->index * 4; auto& jump = jumps[vaddr >> 2 & 0xfff];
+      if(jump.address != vaddr || jump.window != &window) {
+        jump = {vaddr, window.key, block->function, block->entry, &window, activeSection, (s32)window.ops[block->index].before};
+        if(isMapped(vaddr)) mapped.push_back(&jump);
+      }
+    }
     ipu.budget = self.jitClockTarget - self.clock + window.ops[block->index].before;
+    webCount[3]++;
     u32 exit = ((u32 (*)(r64*, u32))(uintptr_t)block->function)(&ipu.r[0], block->entry);
     if(exit == Over) break;
-    u32 n = exit >> ExitBits; auto& op = window.ops[n];
+    //one function may have led to another
+    auto& last = *active;
+    u32 n = exit >> ExitBits; auto& op = last.ops[n];
     self.clock = self.jitClockTarget - ipu.budget + op.before + op.cost;
     exit &= (1 << ExitBits) - 1;
     if(exit == Clock) break;
-    u64 next = window.vaddr + n * 4 + (exit == Skip ? 8 : 4);
-    if(exit == Taken) next = op.flags & Op::Dynamic ? ipu.target : window.vaddr + op.target;
+    u64 next = last.vaddr + n * 4 + (exit == Skip ? 8 : 4);
+    if(exit == Taken) next = op.flags & Op::Dynamic ? ipu.target : last.vaddr + op.target;
     ipu.pc = pipeline.pc = next;
     pipeline.nextpc = next + 4;
     if(exit == Go && !(op.flags & Op::Check && self.clock >= self.jitClockTarget)) {
-      block = &window.blocks[window.ops[n + 1].block];
+      block = &last.blocks[last.ops[n + 1].block];
       continue;
     }
     if(self.clock >= self.jitClockTarget || !onward) break;
 
-    if(block->idle && next == window.vaddr + block->index * 4 && skipIdle) {
+    block = &last.blocks[op.block];
+    if(block->idle && next == last.vaddr + block->index * 4 && skipIdle) {
       //back at the start, and nothing but the next event ends this loop: the passes that fit before it change only the clock
       self.clock += (self.jitClockTarget - self.clock + IdlePassClocks - 1) / IdlePassClocks * IdlePassClocks;
       break;
     }
     //on to the next block
-    if(exit == Taken && op.link && op.link->linked) block = op.link;
+    if(exit == Taken && op.link && op.link->linked && !(op.flags & Op::Loose)) block = op.link;
     else {
-      auto found = follow(next, window);
+      auto found = follow(next, last);
       if(!found) break;
       //the code of a page can only lead to itself, or to addresses that always mean the same
-      if(exit == Taken && !(op.flags & Op::Dynamic) && ((next ^ window.vaddr) < SectionSize || next >= 0xffff'ffff'8000'0000)) op.link = found;
+      if(exit == Taken && !(op.flags & Op::Dynamic) && ((next ^ last.vaddr) < SectionSize || !isMapped(next))) op.link = found;
       block = found;
     }
     NOTE(1, ipu.pc, self.clock, self.jitClockTarget - self.clock);
@@ -511,20 +528,7 @@ auto CPU::Recompiler::want(Window* window) -> void {
 
 namespace {
 
-using Bytes = std::vector<u8>;
-auto leb(Bytes& o, u64 v) -> void { do { u8 b = v & 127; v >>= 7; if(v) b |= 128; o.push_back(b); } while(v); }
-auto sleb(Bytes& o, s64 v) -> void { for(;;) { u8 b = v & 127; v >>= 7; if(v == 0 && !(b & 64) || v == -1 && b & 64) { o.push_back(b); return; } o.push_back(b | 128); } }
-
-enum : u8 { I32 = 0x7f, I64 = 0x7e, Void = 0x40 };
-enum : u8 {
-  block_ = 0x02, if_ = 0x04, else_ = 0x05, end_ = 0x0b, br = 0x0c, br_if = 0x0d, br_table = 0x0e, return_ = 0x0f, call_ = 0x10,
-  i32_load = 0x28, i64_load = 0x29, i32_load8_u = 0x2d, i64_load8_s = 0x30, i64_load8_u, i64_load16_s, i64_load16_u, i64_load32_s, i64_load32_u,
-  i32_store = 0x36, i64_store = 0x37, i32_store8 = 0x3a, i64_store8 = 0x3c, i64_store16, i64_store32,
-  i32_eqz = 0x45, i32_ne = 0x47, i32_gt_s = 0x4a, i32_le_s = 0x4c, i64_eqz = 0x50, i64_eq, i64_ne, i64_lt_s, i64_lt_u, i64_gt_s, i64_gt_u, i64_le_s, i64_le_u, i64_ge_s, i64_ge_u,
-  i32_add = 0x6a, i32_sub, i32_and = 0x71, i32_xor = 0x73, i32_shl, i32_shr_s, i32_shr_u,
-  i64_add = 0x7c, i64_sub, i64_mul, i64_div_s, i64_div_u, i64_rem_s, i64_rem_u, i64_and, i64_or, i64_xor, i64_shl, i64_shr_s, i64_shr_u, i64_rotl,
-  i32_wrap = 0xa7, i64_extend_s = 0xac, i64_extend_u = 0xad, i64_extend32_s = 0xc4,
-};
+using namespace wasm;
 
 //Functions of the core that generated code may call, in the order of the imports.
 enum Import : u32 { Assist, AssistDelay, FillLine, Long, FloatAny, AddS, SubS, MulS, DivS, AddD, SubD, MulD, DivD, CompareS, CompareD, Imports };
@@ -539,6 +543,7 @@ struct Writer {
   bool held[Registers], small[Registers];       //its value is in the local; it is a 32-bit number
   bool fixed[Registers]; s64 value[Registers];  //its value is known
   s32 address = -1, line = -1, wide = -1, taken = -1;
+  s32 how = -1, where = -1, spent = -1;          //what onward() needs to know
   bool reaches = false;                         //the block before goes on into this one
   u32 depth = 0;                                //blocks around the code, inside the one that Over leaves
   u32 n = 0;                                    //the instruction at work
@@ -588,6 +593,14 @@ struct Writer {
   auto leave(R::Op const&, u32) -> void = delete;
   auto exit(u32 kind) -> void { i32(n << ExitBits | kind); op(return_); }
   auto exitIf(u32 kind) -> void { op(if_); op(Void); exit(kind); op(end_); }
+  //Leaves for code that isn't part of this function, whose address is on the stack. If time is left, onward() goes there.
+  auto away(u32 kind, u32 extraDepth) -> void {
+    auto& o = window.ops[n];
+    if(!(window.key & R::Kernel) || o.flags & R::Op::Loose) { op(drop_); return exit(kind); }
+    if(how < 0) how = local(I32), where = local(I32), spent = local(I32);
+    set(where); i32(n << ExitBits | kind); set(how); i32(o.before + o.cost); set(spent); op(br); leb(b, depth + 1 + extraDepth);
+  }
+  auto onward() -> void;
   auto top() -> void { op(br); leb(b, depth - 1); }  //back to where the entry is looked at
   auto overIf() -> void { op(br_if); leb(b, depth); }
   auto call(u32 f) -> void { op(call_); leb(b, f); }
@@ -866,9 +879,16 @@ auto Writer::instruction(u32 i) -> void {
 // The branch before is taken. If it leads to a part of this function, that goes on right away as long as there is time.
 auto Writer::jump(u32 target) -> void {
   auto& op_ = window.ops[n];
-  if(op_.flags & Op::Dynamic || target >= window.ops.size()) return exit(Taken);
+  if(op_.flags & Op::Dynamic) {
+    base(); memory(i64_load, at(cpu.ipu.target)); if(wide < 0) wide = local(I64);
+    tee(wide); op(i64_extend32_s); get(wide); op(i64_ne); exitIf(Taken);
+    get(wide); op(i32_wrap); return away(Taken, 0);
+  }
   u32 number = 0; for(auto entry : entries) { if(entry->index == target) break; number++; }
-  if(number == entries.size() || entries[number]->idle) return exit(Taken);
+  if(number == entries.size() || entries[number]->idle) {
+    if(number < entries.size()) return exit(Taken);  //a loop that only waits
+    i32((u32)window.vaddr + op_.target); return away(Taken, 0);
+  }
   if(line < 0) line = local(I32);
   u32 after = op_.before + op_.cost;
   base(); memory(i32_load, at(cpu.ipu.budget)); tee(line); i32(after); op(i32_gt_s);
@@ -877,6 +897,25 @@ auto Writer::jump(u32 target) -> void {
   i32(number); set(1); top();
   op(end_); depth--;
   exit(Taken);
+}
+
+// Straight on to another function, if there is time and it is known where that is.
+auto Writer::onward() -> void {
+  using Jump = R::Jump; auto field = [&](u32 offset) { return fixedAt(cpu.recompiler.jumps[0]) + offset; };
+  if(line < 0) line = local(I32); if(address < 0) address = local(I64);
+  u32 cell = local(I32);
+  base(); memory(i32_load, at(cpu.ipu.budget)); get(spent); op(i32_sub); tee(spent); i32(0); op(i32_gt_s);
+  op(if_); op(Void);
+  get(where); i32(0x3ffc); op(i32_and); i32(3); op(i32_shl); tee(cell); memory(i32_load, field(offsetof(Jump, address))); get(where); op(i32_eq);
+  get(cell); memory(i32_load, field(offsetof(Jump, key))); i32(window.key); op(i32_eq); op(i32_and);
+  op(if_); op(Void);
+  i32(0); get(cell); memory(i32_load, field(offsetof(Jump, window))); memory(i32_store, fixedAt(cpu.recompiler.active));
+  i32(0); get(cell); memory(i32_load, field(offsetof(Jump, section))); memory(i32_store, fixedAt(cpu.recompiler.activeSection));
+  base(); get(spent); get(cell); memory(i32_load, field(offsetof(Jump, before))); op(i32_add); memory(i32_store, at(cpu.ipu.budget));
+  base(); get(cell); memory(i32_load, field(offsetof(Jump, entry)));
+  get(cell); memory(i32_load, field(offsetof(Jump, function))); op(return_call_indirect); leb(b, 0); leb(b, 0);
+  op(end_); op(end_);
+  get(how);
 }
 
 // The instructions from one block to the next, or to the end of the window. What the locals hold on entry still counts.
@@ -910,7 +949,7 @@ auto Writer::segment(u32 from, u32 to) -> void {
       s32 known = condition(i);
       if(links && !first) { if(known < 0) set(taken); constant(31, back); if(known < 0) get(taken); }
       if(known >= 0) i32(known);
-      if(skips) { op(i32_eqz); exitIf(Skip); always = true; }
+      if(skips) { op(i32_eqz); op(if_); op(Void); i32((u32)window.vaddr + n * 4 + 8); away(Skip, 1); op(end_); always = true; }
       else if(known == 1) { op(0x1a); always = true; }
       else set(taken);
     }
@@ -934,7 +973,7 @@ auto Writer::function() -> Bytes {
   for(auto part : parts) if(part->entered) entries.push_back(part);
   if(entries.empty()) entries.push_back(parts[0]);
   u32 count = entries.size(), number = 0;
-  op(block_); op(Void); op(0x03); op(Void); depth = 1;
+  op(block_); op(Void); op(block_); op(Void); op(loop_); op(Void); depth = 1;
   if(count > 1) {
     for(u32 k = 0; k < count; k++) op(block_), op(Void);
     get(1); op(br_table); leb(b, count - 1); for(u32 k = 0; k < count; k++) leb(b, k);
@@ -949,22 +988,19 @@ auto Writer::function() -> Bytes {
     u32 next = part - &window.blocks[0] + 1;
     segment(part->index, next < window.blocks.size() ? window.blocks[next].index : window.ops.size());
   }
-  op(end_); op(end_); i32(0); op(end_);
-  Bytes body; Bytes groups; u32 runs = 0;
-  for(u32 k = 0; k < locals.size();) { u32 m = k; while(m < locals.size() && locals[m] == locals[k]) m++; leb(groups, m - k); groups.push_back(locals[k]); runs++; k = m; }
-  leb(body, runs); body.insert(body.end(), groups.begin(), groups.end()); body.insert(body.end(), b.begin(), b.end());
-  return body;
+  op(end_); op(end_); i32(0); op(return_); op(end_);
+  if(how >= 0) onward(); else i32(0);
+  op(end_);
+  return wasm::body(locals, b);
 }
 
 }
 
-//Makes functions of a module and puts them into the table, at the places given or at new ones.
 EM_JS(void, translate_install, (const u8* p, u32 n, u32* slots, u32 count, const u32* helpers, u32 helperCount), {
-  const own = translate_install.own ??= Object.fromEntries([['m', wasmMemory], ...Array.from({length: helperCount}, (_, i) => [i, wasmTable.get(HEAPU32[(helpers >> 2) + i])])]);
+  const own = (translate_install.own ??= {})[helpers] ??= Object.fromEntries([['m', wasmMemory], ['t', wasmTable], ...Array.from({length: helperCount}, (_, i) => [i, wasmTable.get(HEAPU32[(helpers >> 2) + i])])]);
   const made = new WebAssembly.Instance(new WebAssembly.Module(HEAPU8.subarray(p, p + n)), {e: own}).exports;
   for(let i = 0; i < count; i++) wasmTable.set(HEAPU32[(slots >> 2) + i] ||= wasmTable.grow(1), made[i]);
 });
-//Once nothing in the table comes from a module any more, the browser can let go of it.
 EM_JS(void, translate_drop, (const u32* slots, u32 count), { for(let i = 0; i < count; i++) wasmTable.set(HEAPU32[(slots >> 2) + i], null); });
 
 namespace {
@@ -1002,21 +1038,10 @@ template<typename T> auto jitCompare(u32 v) -> u32 {
   if(likely(QuickFloat::compare<T>(v >> 15 & 31, v >> 20 & 31, cpu.recompiler.active->ops[v & 1023].instruction))) return 0;
   return jitSlowFloat(v & 1023);
 }
-template<typename F> auto number(F* f) -> u32 { return (u32)(uintptr_t)f; }
-
-
 auto makeModule(const std::vector<Bytes>& bodies) -> Bytes {
-  Bytes m = {0, 'a', 's', 'm', 1, 0, 0, 0}, s;
-  auto section = [&](u8 id) { m.push_back(id); leb(m, s.size()); m.insert(m.end(), s.begin(), s.end()); s.clear(); };
-  s = {3, 0x60, 2, I32, I32, 1, I32, 0x60, 1, I32, 1, I32, 0x60, 1, I32, 0}; section(1);
-  auto name = [&](const std::string& n) { leb(s, n.size()); s.insert(s.end(), n.begin(), n.end()); };
-  leb(s, Imports + 1);
-  for(u32 k = 0; k < Imports; k++) { name("e"); name(std::to_string(k)); s.push_back(0); s.push_back(k == AssistDelay ? 0 : k == FillLine || k == Long ? 2 : 1); }
-  name("e"); name("m"); s.push_back(2); s.push_back(0); s.push_back(1); section(2);
-  leb(s, bodies.size()); for(auto& _ : bodies) s.push_back(0); section(3);
-  leb(s, bodies.size()); for(u32 k = 0; k < bodies.size(); k++) { name(std::to_string(k)); s.push_back(0); leb(s, Imports + k); } section(7);
-  leb(s, bodies.size()); for(auto& b : bodies) { leb(s, b.size()); s.insert(s.end(), b.begin(), b.end()); } section(10);
-  return m;
+  static const Bytes types = {3, 0x60, 2, I32, I32, 1, I32, 0x60, 1, I32, 1, I32, 0x60, 1, I32, 0};
+  Bytes imports; for(u32 k = 0; k < Imports; k++) imports.push_back(k == AssistDelay ? 0 : k == FillLine || k == Long ? 2 : 1);
+  return module(types, imports, bodies);
 }
 }
 

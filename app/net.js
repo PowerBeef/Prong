@@ -243,6 +243,7 @@ class Room {
   async meet(code) {
     this.code = code;
     this.board = await Noticeboard.open(code, m => this.notice(m).catch(e => console.warn('notice', e)));
+    if (this.closed) return this.board.close();
     const hello = () => this.board?.post({ k: 'hello', from: this.id, host: this.host });
     hello();
     let n = 0;

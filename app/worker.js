@@ -105,10 +105,10 @@ function emulatorMain(scope) {
     spent[ran++ % Minute] = ms;
     busyMs += ms;
   }
-  const Counters = ['blocks', 'bytes', 'merges', 'inUse', 'stops', 'programs', 'lookups']; // web_stat() in port.cpp
+  const Counters = { blocks: 0, bytes: 1, rspInUse: 2, inUse: 3, stops: 4, programs: 5, lookups: 6, starts: 16 }; // web_stat() in port.cpp
   function totals() {
     const all = { ...gpu.stats };
-    Counters.forEach((name, n) => (all[name] = core._web_stat(n) >>> 0));
+    for (const name in Counters) all[name] = core._web_stat(Counters[name]) >>> 0;
     return all;
   }
   function report() {
@@ -129,7 +129,7 @@ function emulatorMain(scope) {
       worst: at(1),
       gap: Math.max(0, ...whole.map(s => s.gap)),
       losses: lostCount,
-      inUse: core._web_stat(3),
+      inUse: core._web_stat(3) + core._web_stat(2),
       reused,
       translated: core._web_stat(7),
       memory: core.memory.buffer.byteLength,
@@ -152,7 +152,6 @@ function emulatorMain(scope) {
       post({ t: 'rumble', bits: r });
     }
     if (++ticks % 150 == 0) checkSaves();
-    if (ticks % 8 == 0) core.mergeModules(64, lock).catch(e => console.error('merge', e));
     if (now - statTime > 1000) {
       const s = totals();
       post({
@@ -771,8 +770,8 @@ function emulatorMain(scope) {
     netFrame() {
       return net ? net.frame : 0;
     },
-    // The one-minute check (hand.js): as many fields as this device can do, one after the other. Its own turns inside
-    // lock(), so that translated code is still merged in between.
+    // The one-minute check (hand.js): as many fields as this device can do, one after the other. Every one takes its own
+    // turn in lock(), so that nothing else has to wait for the end of it.
     async check(m) {
       checking = true;
       await lock(() => calls.load({ rom: m.rom, ports: [1, 1, 1, 1], clock: 0 }));
@@ -797,7 +796,6 @@ function emulatorMain(scope) {
           }
           if (gpu.lost) throw new Error('The graphics device was lost during the check.');
         });
-        if (done % 8 == 0) core.mergeModules(64, lock).catch(e => console.error('merge', e));
         if (done % 30 == 0) post({ t: 'check', done });
       }
       const ms = performance.now() - started,

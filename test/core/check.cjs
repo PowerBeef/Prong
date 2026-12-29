@@ -10,8 +10,8 @@ const { Check } = require('../../app/hand.js');
 
 const root = path.join(__dirname, '../..');
 const known = { sums: path.join(root, 'app/check.json'), work: path.join(__dirname, 'work.json') };
-const Counters = ['blocks', 'bytes', 'merges', 'inUse', 'stops', 'programs', 'lookups']; // web_stat() in port.cpp
-const Watched = ['blocks', 'bytes', 'stops', 'programs', 'lookups', 'passes', 'submits', 'sent', 'copies', 'waits'];
+const Counters = { blocks: 0, bytes: 1, rspInUse: 2, inUse: 3, stops: 4, programs: 5, lookups: 6, starts: 16 }; // web_stat() in port.cpp
+const Watched = ['blocks', 'bytes', 'stops', 'starts', 'programs', 'lookups', 'passes', 'submits', 'sent', 'copies', 'waits'];
 const Allowed = 1.05;
 
 async function play(noJSPI) {
@@ -46,7 +46,7 @@ async function play(noJSPI) {
     }
   }
   const work = { ...gpu.stats };
-  Counters.forEach((name, n) => (work[name] = core._web_stat(n) >>> 0));
+  for (const name in Counters) work[name] = core._web_stat(Counters[name]) >>> 0;
   times.sort((a, b) => a - b);
   return { sums, work, typical: times[times.length >> 1], slow: times[Math.floor(times.length * 0.99)], jspi: core.jspi };
 }
