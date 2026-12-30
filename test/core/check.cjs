@@ -11,7 +11,7 @@ const { Check } = require('../../app/hand.js');
 const root = path.join(__dirname, '../..');
 const known = { sums: path.join(root, 'app/check.json'), work: path.join(__dirname, 'work.json') };
 const Counters = { blocks: 0, bytes: 1, rspInUse: 2, inUse: 3, stops: 4, programs: 5, lookups: 6, starts: 16 }; // web_stat() in port.cpp
-const Watched = ['blocks', 'bytes', 'stops', 'starts', 'programs', 'lookups', 'passes', 'submits', 'sent', 'copies', 'waits'];
+const Watched = ['blocks', 'bytes', 'stops', 'starts', 'programs', 'lookups', 'passes', 'tiles', 'filtered', 'submits', 'sent', 'uploads', 'copies', 'waits'];
 const Allowed = 1.05;
 
 async function play(noJSPI) {

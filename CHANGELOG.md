@@ -2,6 +2,12 @@
 
 A version is released by itself once its part below is written and it has passed the tests. See "Release it" in the [README](README.md).
 
+## 1.7.0
+
+- From its second start on, a game has its small drawing programs ready from the first picture. Until now a big one had to draw everything for the first seconds. That should matter most on phones, but it is not measured there yet.
+- Less work for the graphics chip when a picture stays the same, when a game draws only a part of it, and when it changes many small pieces of memory.
+- In games with a high resolution, a tiny piece could be wrong in the first pictures after a kept moment was opened.
+
 ## 1.6.0
 
 - Games that calculate a lot with decimals are faster. On the test computer a picture takes a third less time in Bumper Stars. In most other games it is about the same as before. Not measured on phones yet.

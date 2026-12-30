@@ -12,30 +12,34 @@ class Drawing {
     this.ready = 0;
     this.turn = 0;
     this.last = null;
-    this.busy = false;
+    this.compiling = 0;
     this.failed = 0;
+  }
+  // The version for just this. It may not be compiled yet.
+  exactly(raster, blend, textures, target) {
+    const key = `${raster} ${blend} ${textures} ${target}`;
+    let v = this.known.get(key);
+    if (!v) {
+      const bits = n => {
+        let count = 0;
+        for (; n; n &= n - 1) count++;
+        return count;
+      };
+      v = { key, raster, blend, textures, target, size: bits(raster) + bits(blend) + 2 * bits(textures), work: 0, used: 0, served: 0 };
+      this.known.set(key, v);
+    }
+    return v;
   }
   // raster, blend and textures are sets of bits, target is the format of the picture. work: how many 8x8 blocks it is for.
   pick(raster, blend, textures, target, work) {
     if (raster == Drawing.Fill) blend = textures = 0; // it only fills areas
     this.turn++;
     let v = this.last;
-    if (!v || v.raster != raster || v.blend != blend || v.textures != textures || v.target != target) {
-      const key = `${raster} ${blend} ${textures} ${target}`;
-      v = this.known.get(key);
-      if (!v) {
-        const bits = n => {
-          let count = 0;
-          for (; n; n &= n - 1) count++;
-          return count;
-        };
-        v = { key, raster, blend, textures, target, size: bits(raster) + bits(blend) + 2 * bits(textures), work: 0 };
-        this.known.set(key, v);
-      }
-      this.last = v;
-    }
+    if (!v || v.raster != raster || v.blend != blend || v.textures != textures || v.target != target)
+      this.last = v = this.exactly(raster, blend, textures, target);
     v.used = this.turn;
     v.work += work;
+    v.served += work;
     if (v.pipeline) return v.pipeline;
     if (this.exact) return (v.pipeline = this.device.createComputePipeline(this.version(v)));
     if (v.seen != this.ready) {
@@ -43,25 +47,42 @@ class Drawing {
       v.instead = this.full;
       for (const other of this.known.values()) if (other.pipeline && other.size < v.instead.size && this.fits(other, v)) v.instead = other;
     }
-    if (!this.busy && this.wants(v)) this.compile();
+    if (!this.compiling && this.wants(v)) this.compile();
     v.instead.used = this.turn;
     return v.instead.pipeline;
   }
   fits(a, b) {
     return a.target == b.target && !(b.raster & ~a.raster) && !(b.blend & ~a.blend) && !(b.textures & ~a.textures);
   }
+  // Another game begins. These are the versions it used in the sessions before, as uses() told then. They are compiled
+  // before the game asks for them, a few at a time. The promise is kept when all are there.
+  expect(list) {
+    for (const v of this.known.values()) ((v.served = 0), (v.asked = false), delete v.age);
+    for (const [raster, blend, textures, target, age] of list)
+      Object.assign(this.exactly(raster, blend, textures, target), { asked: true, age });
+    return Promise.all(Array.from({ length: Math.min(list.length, Drawing.Together) }, () => this.compile()));
+  }
+  // The versions that this game used, those that did the most first, and after them what it used not long ago.
+  uses() {
+    return [...this.known.values()]
+      .filter(v => v.pipeline && (v.served || v.age < Drawing.Forget))
+      .sort((a, b) => b.served - a.served || a.age - b.age)
+      .slice(0, Drawing.Kept)
+      .map(v => [v.raster, v.blend, v.textures, v.target, v.served ? 0 : v.age + 1]);
+  }
   // Whether a version of its own is worth the work of compiling it: the more there are, the less so.
   wants(v) {
-    return !v.pipeline && !v.failed && v.instead?.size > v.size + Drawing.Better && v.work > Drawing.Worth * (1 + this.ready / 4);
+    if (v.pipeline || v.failed || v.coming) return false;
+    return v.asked || (v.instead?.size > v.size + Drawing.Better && v.work > Drawing.Worth * (1 + this.ready / 4));
   }
   version(v) {
     const { label, layout, compute } = this.descriptor,
       constants = { 0: v.raster >>> 0, 1: v.blend >>> 0, 2: v.textures >>> 0, 3: v.target >>> 0 };
     return { label, layout, compute: { ...compute, constants } };
   }
-  // One at a time, and first what would have served the most so far.
+  // One after the other: first what the game is known to need, then what would have served the most so far.
   async compile() {
-    this.busy = true;
+    this.compiling++;
     try {
       for (;;) {
         let next = null,
@@ -71,9 +92,10 @@ class Drawing {
           if (v.pipeline) {
             made++;
             if (!oldest || v.used < oldest.used) oldest = v;
-          } else if (this.wants(v) && (!next || v.work > next.work)) next = v;
+          } else if (this.wants(v) && (!next || (!next.asked && (v.asked || v.work > next.work)))) next = v;
         }
         if (!next || (made >= Drawing.Most && this.turn - oldest.used < Drawing.Idle)) return;
+        next.coming = true;
         try {
           next.pipeline = await this.device.createComputePipelineAsync(this.version(next));
           next.instead = null;
@@ -83,14 +105,20 @@ class Drawing {
           next.failed = true; // the whole program does its work
           if (++this.failed == 1) console.warn('a smaller drawing program', error);
         }
+        next.coming = false;
       }
     } finally {
-      this.busy = false;
+      this.compiling--;
     }
   }
   get made() {
     let n = 0;
     for (const v of this.known.values()) if (v.pipeline) n++;
+    return n;
+  }
+  get expected() {
+    let n = 0;
+    for (const v of this.known.values()) if (v.pipeline && v.asked) n++;
     return n;
   }
 }
@@ -99,6 +127,9 @@ Drawing.Worth = 6000; // blocks: five times a whole picture
 Drawing.Better = 4; // bits less than what else would do
 Drawing.Most = 48;
 Drawing.Idle = 20000; // passes without it, a few minutes, after which another may take its place
+Drawing.Together = 3; // compiled at the same time when a game starts
+Drawing.Kept = 24; // remembered for a game
+Drawing.Forget = 4; // sessions without it
 
 // WebGPU back end of the RDP. The core records passes (web/rdp/src/recorder.cpp) and this
 // class turns them into compute dispatches. Buffers mirror the console's memories.
@@ -115,14 +146,29 @@ class N64GPU {
     this.shaders = shaders;
     this.options = options;
     this.lost = true;
-    // running totals. waits: how often the console stood still for the GPU. again: fields run once more for want of JSPI
-    this.stats = { passes: 0, submits: 0, sent: 0, copies: 0, readbacks: 0, early: 0, waits: 0, readbackMs: 0, again: 0 };
+    // Running totals. tiles: how many of 8x8 pixels were drawn. copies: bytes of memory that went to the GPU, in as many
+    // uploads. filtered: pictures made for the screen from new contents. waits: how often the console stood still for the GPU.
+    // again: fields run once more for want of JSPI.
+    this.stats = {
+      passes: 0,
+      tiles: 0,
+      submits: 0,
+      sent: 0,
+      uploads: 0,
+      copies: 0,
+      filtered: 0,
+      readbacks: 0,
+      early: 0,
+      waits: 0,
+      readbackMs: 0,
+      again: 0,
+    };
     this.frameInfo = { visible: false, field: 0, height: 240, serial: 0 };
     this.behind = 0; // fields the GPU still has to finish
     this.spent = { fields: 0, wait: 0, waits: 0 }; // ms by the name of the program, of the fields that were timed
     // The core calls these in the middle of a field, where an exception would leave it half way through. So without a
     // device they do nothing, and a browser that throws because it has just taken the device away counts as having said so.
-    for (const name of ['copy', 'pass', 'scanout', 'submit', 'logPages', 'logTmem', 'writeTmem']) {
+    for (const name of ['upload', 'pass', 'scanout', 'submit', 'logPages', 'logTmem', 'writeTmem']) {
       const work = this[name];
       this[name] = (...a) => {
         if (this.lost) return;
@@ -217,7 +263,7 @@ class N64GPU {
           .concat({
             binding: 7,
             visibility: C,
-            buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: name == 'vi_filter' ? 64 : 112 },
+            buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: { vi_filter: 64, upload: 8 }[name] || 112 },
           }),
       });
       const module = d.createShaderModule({ label: name, code });
@@ -265,6 +311,11 @@ class N64GPU {
       return { pipeline, group };
     };
     const all = await Promise.all([
+      make('upload', shaders.upload, [
+        [0, t.vram, rw],
+        [1, t.hidden, rw],
+        [3, t.state, ro],
+      ]),
       make('tmem_update', shaders.tmem_update, [
         [0, t.vram, ro],
         [1, t.tmem, rw],
@@ -297,8 +348,10 @@ class N64GPU {
       scale(),
     ]);
     current?.();
-    [this.pTmem, this.pSpan, this.pBin, this.pShade, this.pFilter, this.pScale] = all;
+    [this.pUpload, this.pTmem, this.pSpan, this.pBin, this.pShade, this.pFilter, this.pScale] = all;
+    const uses = this.drawing?.uses();
     this.drawing = new Drawing(d, this.pShade.descriptor, this.pShade.pipeline, exact);
+    if (uses) this.drawing.expect(uses);
   }
 
   // Work is recorded into one encoder. What draws is waiting for its data until submit() hands that over; then it is sealed,
@@ -419,19 +472,18 @@ class N64GPU {
     device.queue.onSubmittedWorkDone().then(over, over);
   }
 
-  // Newer CPU pages, copied in order with the passes around them.
-  copy(word, byte, bytes, hiddenWord) {
-    this.endCompute();
-    const e = this.begin();
-    this.stats.copies += bytes;
-    e.copyBufferToBuffer(this.state, word * 4, this.vram, byte, bytes);
-    e.copyBufferToBuffer(this.state, hiddenWord * 4, this.hidden, byte / 8, bytes / 8);
+  // Pages of memory that are newer on the CPU, in order with the passes around them.
+  upload(offset, pages) {
+    this.stats.uploads++;
+    this.stats.copies += pages * 64;
+    this.dispatch(this.pUpload, offset, (pages + 3) >> 2);
   }
 
   pass(offset, updateTmem, jobs, binX, binY, binZ, shadeX, shadeY, raster, blend, textures, target) {
     this.stats.passes++;
     if (updateTmem) this.dispatch(this.pTmem, offset, 16);
     if (!jobs) return;
+    this.stats.tiles += shadeX * shadeY;
     this.dispatch(this.pSpan, offset, jobs);
     this.dispatch(this.pBin, offset, binX, binY, binZ);
     this.pShade.pipeline = this.drawing.pick(raster, blend, textures, target, shadeX * shadeY);
@@ -451,7 +503,10 @@ class N64GPU {
       this.frameView = this.frame.createView();
       this.presentGroup = null;
     }
-    if (fetchWidth) this.dispatch(this.pFilter, offset, (fetchWidth + 7) >> 3, (fetchHeight + 7) >> 3);
+    if (fetchWidth) {
+      this.stats.filtered++;
+      this.dispatch(this.pFilter, offset, (fetchWidth + 7) >> 3, (fetchHeight + 7) >> 3);
+    }
     this.endCompute();
     const r = this.begin().beginRenderPass({
       colorAttachments: [{ view: this.frameView, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],

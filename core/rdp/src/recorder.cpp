@@ -21,6 +21,7 @@ void (*after_gpu_write)(unsigned first, unsigned count);
 #if defined(RDP_TRACE)
 void (*on_upload)(unsigned first, unsigned count);
 #endif
+static uint8_t uploading[(8 << 20) >> PageBits]; // in Recorder::waiting
 static bool newer_on_cpu(unsigned page) { return owner[page] == OwnedByCPU || owner[page] == OwnedByCPUSaved; }
 }
 
@@ -51,7 +52,8 @@ void recorder_init_tables()
 
 void Recorder::reserve(uint32_t bytes)
 {
-	if (top * 4 + bytes > StateBytes || uniforms + 2 > MaxUniforms)
+	// what waits to be uploaded still needs its list, and uniforms of its own
+	if (top * 4 + (waiting.size() + bytes / Memory::PageSize * 2 + 2) * 4 + bytes > StateBytes || uniforms + 3 > MaxUniforms)
 		submit();
 }
 
@@ -75,6 +77,7 @@ void Recorder::submit()
 {
 	if (!recorded)
 		return;
+	flush_uploads();
 	gpu_submit(arena, DynamicBase * 4, top * 4, uniform_arena, uniforms * UniformStride);
 	top = DynamicBase;
 	uniforms = 0;
@@ -87,37 +90,77 @@ void Recorder::drop()
 	top = DynamicBase;
 	uniforms = passes = 0;
 	recorded = false;
+	for (size_t i = 0; i < waiting.size(); i += 2)
+		Memory::uploading[waiting[i]] = 0;
+	waiting.clear();
+	changed();
 }
 
+bool Recorder::watch(uint32_t addr, uint32_t bytes)
+{
+	uint32_t first = addr >> Memory::PageBits, end = (addr + bytes + Memory::PageSize - 1) >> Memory::PageBits;
+	// (where memory ends, the picture would go on from its start)
+	bool same = watched.same && watched.first == first && watched.end == end && addr + bytes <= Memory::size;
+	watched = { first, end, true };
+	return same;
+}
+
+// Each page is 64 bytes of RDRAM and what belongs to them of its hidden bits: one byte per halfword on the CPU, two bits
+// per halfword on the GPU. Everything that comes together before the next pass is handed over by one program.
 void Recorder::upload_pages(uint32_t page, uint32_t count)
 {
 	using namespace Memory;
-	// Hidden bits: one byte per halfword on the CPU, two bits per halfword on the GPU.
-	constexpr uint32_t hidden_words = PageSize / 32;
-	reserve(count * (PageSize + hidden_words * 4));
-	uint32_t base = push(rdram + page * PageSize, count * PageSize);
-	uint32_t hidden_base = top;
-	const uint8_t *source = hidden + page * (PageSize / 2);
-	for (uint32_t i = 0; i < count * hidden_words; i++, source += 16)
-	{
-		// Four bytes at a time: gather the low two bits of each into one byte.
-		uint32_t word = 0;
-		for (unsigned k = 0; k < 4; k++)
+	constexpr uint32_t words = PageSize / 4, hidden_words = PageSize / 32;
+	reserve(count * (words + hidden_words) * 4);
+	for (uint32_t i = page; i < page + count; i++)
+		if (uploading[i])
 		{
-			uint32_t b;
-			memcpy(&b, source + k * 4, 4);
-			b &= 0x03030303;
-			word |= ((b | b >> 6 | b >> 12 | b >> 18) & 0xff) << (k * 8);
+			flush_uploads(); // one after the other, then
+			break;
 		}
-		arena[top++] = word;
+	for (uint32_t i = page; i < page + count; i++)
+	{
+		uploading[i] = 1;
+		waiting.push_back(i);
+		waiting.push_back(top);
+		memcpy(arena + top, rdram + i * PageSize, PageSize);
+		top += words;
+		const uint8_t *source = hidden + i * (PageSize / 2);
+		for (uint32_t h = 0; h < hidden_words; h++, source += 16)
+		{
+			// Four bytes at a time: gather the low two bits of each into one byte.
+			uint32_t word = 0;
+			for (unsigned k = 0; k < 4; k++)
+			{
+				uint32_t b;
+				memcpy(&b, source + k * 4, 4);
+				b &= 0x03030303;
+				word |= ((b | b >> 6 | b >> 12 | b >> 18) & 0xff) << (k * 8);
+			}
+			arena[top++] = word;
+		}
 	}
-	gpu_copy(base, page * PageSize, count * PageSize, hidden_base);
 	recorded = true;
+	changed(page, count);
 	memset(owner + page, Shared, count);
 #if defined(RDP_TRACE)
 	if (on_upload)
 		on_upload(page, count);
 #endif
+}
+
+void Recorder::flush_uploads()
+{
+	if (waiting.empty())
+		return;
+	uint32_t pages = uint32_t(waiting.size() / 2);
+	uint32_t uniform[2] = { top, pages };
+	memcpy(arena + top, waiting.data(), waiting.size() * 4);
+	top += uint32_t(waiting.size());
+	for (size_t i = 0; i < waiting.size(); i += 2)
+		Memory::uploading[waiting[i]] = 0;
+	waiting.clear();
+	gpu_upload(add_uniforms(uniform, sizeof(uniform)), pages);
 }
 
 void Recorder::use_range(uint32_t addr, uint32_t bytes)
@@ -144,7 +187,7 @@ void Recorder::use_range(uint32_t addr, uint32_t bytes)
 				break;
 		}
 		upload_pages(page, count);
-		page += count;
+		page += count - 1; // the one behind it may be newer, too
 	}
 }
 
@@ -168,6 +211,7 @@ void Recorder::mark_written(uint32_t addr, uint32_t bytes)
 	uint32_t first = addr >> PageBits;
 	uint32_t last = std::min(size - 1, addr + bytes - 1) >> PageBits;
 	memset(owner + first, OwnedByGPU, last - first + 1);
+	changed(first, last - first + 1);
 	after_gpu_write(first, last - first + 1);
 }
 
@@ -197,23 +241,29 @@ void Renderer::flush_queues()
 		return;
 	}
 
-	uint32_t color_bytes = get_byte_size_for_bound_color_framebuffer();
-	uint32_t depth_bytes = get_byte_size_for_bound_depth_framebuffer();
-	bool draws = !s.span_info_jobs.empty() && fb.width && fb.deduced_height;
+	// Drawing goes tile by tile. Only those that the primitives reach are started, and only their lines change in memory.
+	s.box.y1 = std::min(s.box.y1, int(fb.deduced_height) - 1);
+	bool draws = !s.span_info_jobs.empty() && s.box.x0 <= s.box.x1 && s.box.y0 <= s.box.y1;
+	uint32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0, color = 0, depth = 0, color_bytes = 0, depth_bytes = 0;
 	if (draws)
 	{
-		recorder.use_range(fb.addr, color_bytes);
-		recorder.use_range(fb.depth_addr, depth_bytes);
+		x0 = s.box.x0 / 8, y0 = s.box.y0 / 8, x1 = s.box.x1 / 8, y1 = s.box.y1 / 8;
+		uint32_t skipped = y0 * 8 * fb.width, pixels = std::min((y1 + 1) * 8, fb.deduced_height) * fb.width - skipped;
+		color = fb.addr + skipped * color_bytes_per_pixel(), color_bytes = pixels * color_bytes_per_pixel();
+		depth = fb.depth_addr + skipped * 2, depth_bytes = pixels * 2;
+		recorder.use_range(color, color_bytes);
+		recorder.use_range(depth, depth_bytes);
 		if (Memory::before_gpu_write)
 		{
-			recorder.announce_write(fb.addr, color_bytes);
+			recorder.announce_write(color, color_bytes);
 			if (fb.depth_write_pending)
-				recorder.announce_write(fb.depth_addr, depth_bytes);
+				recorder.announce_write(depth, depth_bytes);
 		}
 	}
 
 	// One reservation, so that the bases below all belong to the same submission.
 	recorder.reserve(256 << 10);
+	recorder.flush_uploads();
 
 	Globals g = {};
 	uint32_t primitives = s.triangle_setup.size();
@@ -252,6 +302,7 @@ void Renderer::flush_queues()
 		g.offsets_base = push(s.span_info_offsets);
 		g.lut_base = BlenderTableBase;
 		g.jobs_count = s.span_info_jobs.size();
+		g.tile_base = x0 | y0 << 16;
 	}
 
 	uint32_t raster = 0, blend = 0, textures = 0;
@@ -276,16 +327,16 @@ void Renderer::flush_queues()
 	bool update_tmem = uploads || (draws && tmem_instance_stale);
 	recorder.note_pass();
 	gpu_pass(offset, update_tmem, draws ? g.jobs_count : 0,
-	         (primitives + 31) / 32, (fb.width + 63) / 64, (fb.deduced_height + 31) / 32,
-	         (fb.width + 7) / 8, (fb.deduced_height + 7) / 8, raster, blend, textures, g.fb_fmt | g.color_depth_alias << 4);
+	         (primitives + 31) / 32, x1 / 8 - x0 / 8 + 1, y1 / 4 - y0 / 4 + 1,
+	         x1 - x0 + 1, y1 - y0 + 1, raster, blend, textures, g.fb_fmt | g.color_depth_alias << 4);
 	if (update_tmem)
 		tmem_instance_stale = uploads != 0;
 
 	if (draws)
 	{
-		recorder.mark_written(fb.addr, color_bytes);
+		recorder.mark_written(color, color_bytes);
 		if (fb.depth_write_pending)
-			recorder.mark_written(fb.depth_addr, depth_bytes);
+			recorder.mark_written(depth, depth_bytes);
 	}
 
 	base_primitive_index += primitives;

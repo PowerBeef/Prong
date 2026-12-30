@@ -72,7 +72,11 @@ const Report = {
     const answer = `an answer after ${ms(g.wait / g.waits)}`;
     if (!g.fields) return answer;
     const each = (...names) => names.reduce((sum, n) => sum + (g[n] || 0), 0) / g.fields,
-      [draw, prepare, screen] = [each('ubershader'), each('tmem_update', 'span_setup', 'tile_binning'), each('vi_filter', 'vi_scale')];
+      [draw, prepare, screen] = [
+        each('ubershader'),
+        each('upload', 'tmem_update', 'span_setup', 'tile_binning'),
+        each('vi_filter', 'vi_scale'),
+      ];
     return `${ms(draw + prepare + screen)} a picture (drawing ${ms(draw)}, before it ${ms(prepare)}, the screen ${ms(screen)}), ${answer}`;
   },
   async minute() {
@@ -96,7 +100,10 @@ const Report = {
       ['RSP code looked up', `${each(m.lookups)} times a picture, ${each(m.programs)} changes`],
       ['Waits for the graphics', `${count(m.waits)}, ${ms(m.readbackMs)} in all${m.again ? `, ${count(m.again)} run again` : ''}`],
       ['Sent to the graphics', `${megabytes(m.sent / r.seconds)} a second in ${count(m.submits / r.seconds)} parts`],
-      ['Graphics chip', `${this.graphics(r.graphics)}, ${count(r.programs)} drawing programs`],
+      [
+        'Graphics chip',
+        `${this.graphics(r.graphics)}, ${count(r.programs)} drawing programs, ${count(r.expected)} of them kept from before`,
+      ],
       ['Memory', megabytes(r.memory)],
       ['Graphics lost', r.losses ? `${r.losses} times` : 'never'],
       ...(Net.playing ? [['Online', `${Net.order.length} players, ${JSON.stringify(Net.last)}`]] : []),

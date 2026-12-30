@@ -191,6 +191,19 @@ struct VIUniforms
 	uint32_t gamma_base, serrate_shift; int32_t serrate_mask, serrate_select;
 };
 
+// The picture that the GPU has made last. Many games draw 20 or 30 pictures a second, so the same one often comes again.
+static struct
+{
+	uint32_t registers[9];
+	bool visible;
+} last_picture;
+
+static void blank()
+{
+	gpu_blank();
+	last_picture.visible = false;
+}
+
 // Returns false when the picture is blank.
 bool VideoInterface::scanout(bool field)
 {
@@ -202,7 +215,7 @@ bool VideoInterface::scanout(bool field)
 	if (regs.vi_offset == 0)
 	{
 		if (!hidden)
-			gpu_blank();
+			blank();
 		return false;
 	}
 
@@ -219,7 +232,7 @@ bool VideoInterface::scanout(bool field)
 	{
 		frame_count++;
 		if (!hidden)
-			gpu_blank();
+			blank();
 		return false;
 	}
 	regs.status |= VI_CONTROL_TYPE_RGBA5551_BIT;
@@ -230,7 +243,7 @@ bool VideoInterface::scanout(bool field)
 		frame_count++;
 		// Some games strobe an invalid state and expect the picture to stay.
 		if (frame_count - last_valid_frame_count >= 4 && !hidden)
-			gpu_blank();
+			blank();
 		return false;
 	}
 	last_valid_frame_count = frame_count;
@@ -265,13 +278,33 @@ bool VideoInterface::scanout(bool field)
 	bool degenerate = regs.v_res <= 0;
 
 	recorder.reserve(sizeof(lines) + 4096);
+	bool same = false;
 	if (!degenerate)
-		recorder.use_range(uint32_t(first), uint32_t(pixels) * pixel_size);
+	{
+		uint32_t start = uint32_t(first) & (Memory::size - 1), bytes = uint32_t(pixels) * pixel_size;
+		recorder.use_range(start, bytes);
+		same = recorder.watch(start, bytes);
+	}
+	const uint32_t registers[] = {
+		vi_registers[unsigned(VIRegister::Control)], vi_registers[unsigned(VIRegister::Origin)], vi_registers[unsigned(VIRegister::Width)],
+		vi_registers[unsigned(VIRegister::VCurrentLine)], vi_registers[unsigned(VIRegister::VSync)], vi_registers[unsigned(VIRegister::HStart)],
+		vi_registers[unsigned(VIRegister::VStart)], vi_registers[unsigned(VIRegister::XScale)], vi_registers[unsigned(VIRegister::YScale)] };
+	static_assert(sizeof(registers) == sizeof(last_picture.registers));
+	same = same && !memcmp(registers, last_picture.registers, sizeof(registers));
+	memcpy(last_picture.registers, registers, sizeof(registers));
+	// (with dithering, the noise is another one every time)
+	if (same && last_picture.visible && !(u.status & VI_CONTROL_GAMMA_DITHER_ENABLE_BIT))
+	{
+		frame_count++;
+		return true;
+	}
+	last_picture.visible = true;
+	recorder.flush_uploads();
 	u.info_base = recorder.push(&lines, sizeof(lines));
 	uint32_t offset = recorder.add_uniforms(&u, sizeof(u));
 
 	recorder.note_pass();
-	gpu_scanout(offset, degenerate ? 0 : u.fetch_width, u.fetch_height, regs.h_start, regs.v_start,
+	gpu_scanout(offset, degenerate || same ? 0 : u.fetch_width, u.fetch_height, regs.h_start, regs.v_start,
 	            regs.h_res, degenerate ? 0 : regs.v_res, height,
 	            (regs.status & VI_CONTROL_SERRATE_BIT) ? 1 + (regs.v_current_line == 0) : 0);
 	recorder.submit();

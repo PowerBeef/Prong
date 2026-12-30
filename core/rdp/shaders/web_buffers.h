@@ -14,8 +14,11 @@ layout(set = 0, binding = 7, std140) uniform Globals
 	uint rdram_mask, num_uploads, uploads_base, jobs_base;
 	uint triangle_base, attribute_base, derived_base, scissor_base;
 	uint raster_base, blend_base, indices_base, tiles_base;
-	uint offsets_base, lut_base, jobs_count, reserved;
+	uint offsets_base, lut_base, jobs_count;
+	uint tile_base; // of 8x8 pixels: the first one that is drawn, x and from bit 16 on y
 } globals;
+
+uvec2 first_tile() { return uvec2(globals.tile_base & 0xffffu, globals.tile_base >> 16u); }
 
 // What the primitives of a pass can need at all. The full program does everything. Compiled for less, it leaves out what
 // these say is never used, which makes it a good deal smaller (gpu.js looks after that).

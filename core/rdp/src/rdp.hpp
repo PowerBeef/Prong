@@ -40,7 +40,8 @@ struct Globals
 	uint32_t rdram_mask, num_uploads, uploads_base, jobs_base;
 	uint32_t triangle_base, attribute_base, derived_base, scissor_base;
 	uint32_t raster_base, blend_base, indices_base, tiles_base;
-	uint32_t offsets_base, lut_base, jobs_count, reserved;
+	uint32_t offsets_base, lut_base, jobs_count;
+	uint32_t tile_base; // of 8x8 pixels: the first one that is drawn, x and from bit 16 on y
 };
 
 // Each 64 byte page of RDRAM belongs to the CPU, to the GPU, or is the same on both sides.
@@ -63,19 +64,28 @@ extern void (*on_upload)(unsigned first, unsigned count);
 class Recorder
 {
 public:
+	Recorder() { waiting.reserve(4096); }
 	uint32_t push(const void *data, uint32_t bytes); // returns the word index inside the state buffer
 	void reserve(uint32_t bytes);
 	void use_range(uint32_t addr, uint32_t bytes);   // makes the GPU copy current
 	void announce_write(uint32_t addr, uint32_t bytes);
 	void mark_written(uint32_t addr, uint32_t bytes);
+	void flush_uploads();                            // before anything else that is recorded for the GPU
 	uint32_t add_uniforms(const void *data, uint32_t bytes);
 	void submit();
 	void drop(); // forgets what was recorded for a device that is gone
 	bool empty() const { return !recorded; }
 	void note_pass() { recorded = true; }
 	uint32_t note_submitted_pass() { return ++passes; }
+
+	// Tells whether a range of the GPU's memory is as it was when watch() was last called for the same one.
+	bool watch(uint32_t addr, uint32_t bytes);
+	void changed(uint32_t first, uint32_t count) { if (first < watched.end && watched.first < first + count) watched.same = false; }
+	void changed() { watched.same = false; }
 private:
 	void upload_pages(uint32_t page, uint32_t count);
+	struct { uint32_t first = 0, end = 0; bool same = false; } watched;
+	std::vector<uint32_t> waiting; // pages that go to the GPU: the number, and where the data lies in the state buffer
 	uint32_t top = 0x3140, uniforms = 0, passes = 0;
 	bool recorded = false;
 };
@@ -164,6 +174,9 @@ public:
 
 		std::vector<UploadInfo> tmem_upload_infos;
 		unsigned max_shaded_tiles = 0;
+
+		// The part of the picture that all primitives together can touch, in pixels.
+		struct Box { int x0 = 1 << 16, y0 = 1 << 16, x1 = -1, y1 = -1; } box;
 	} stream;
 
 	//what the last primitive was made of still holds for the next one, unless a command came between that changes it
@@ -174,6 +187,7 @@ private:
 	void reset_context();
 	bool need_flush() const;
 	void update_deduced_height(const TriangleSetup &setup);
+	void update_box(const TriangleSetup &setup);
 	SpanInfoOffsets allocate_span_jobs(const TriangleSetup &setup);
 	DerivedSetup build_derived_attributes(const AttributeSetup &attr) const;
 	void build_combiner_constants(DerivedSetup &setup, unsigned cycle) const;
@@ -181,8 +195,7 @@ private:
 	void deduce_noise_state();
 	static StaticRasterizationState normalize_static_state(StaticRasterizationState state);
 	void fixup_triangle_setup(TriangleSetup &setup) const;
-	uint32_t get_byte_size_for_bound_color_framebuffer() const;
-	uint32_t get_byte_size_for_bound_depth_framebuffer() const;
+	uint32_t color_bytes_per_pixel() const;
 };
 
 class CommandProcessor

@@ -271,6 +271,7 @@ function gameSheet(game) {
                       Unstored.delete(game.id);
                       for (const s of ['games', 'roms', 'saves']) await Store.remove(s, game.id);
                       await Store.remove('kv', codeOf(game));
+                      await Store.remove('kv', drawingOf(game));
                       for (const k of ['auto', 'earlier', 'old', 1, 2, 3]) await Store.remove('states', game.id + ':' + k);
                       closeSheet();
                       showLibrary();
@@ -583,9 +584,12 @@ const touch = new TouchController($('touch'));
 Pads.send = (i, v) => Engine.send('pad', { i, v });
 // A game's code as this build of the core translated it, from one session to the next.
 const codeOf = game => 'code:' + game.id;
+// The versions of the drawing program that it needs. They are compiled again each time, so any build can use the list.
+const drawingOf = game => 'drawing:' + game.id;
 async function loadGame(game, { state, saves, ports, clock, region } = {}) {
   const rom = game.id == Demo.id ? await unpack('demo-rom') : await Cart.rom(game.id),
-    kept = await Store.get('kv', codeOf(game)).catch(() => null);
+    kept = await Store.get('kv', codeOf(game)).catch(() => null),
+    drawing = await Store.get('kv', drawingOf(game)).catch(() => null);
   const info = await Engine.call('load', {
     rom,
     state,
@@ -595,6 +599,7 @@ async function loadGame(game, { state, saves, ports, clock, region } = {}) {
     region,
     expansion: settings.expansion,
     code: kept?.core == Build.core ? kept.data : null,
+    drawing,
   });
   Player.game = game;
   Player.info = info;
@@ -748,6 +753,8 @@ async function keep(slot = 'auto') {
     try {
       const data = await Engine.call('code');
       if (data) await Store.put('kv', codeOf(game), { core: Build.core, data });
+      const drawing = await Engine.call('drawing');
+      if (drawing.length) await Store.put('kv', drawingOf(game), drawing);
     } catch (error) {
       console.warn('code', error);
     }
@@ -829,7 +836,9 @@ async function stopped(m = Player.trouble || {}) {
   if (Net.room) Net.leave();
   if (!game) return;
   const wrong = m.whole && !Engine.broken ? await keep() : null;
-  if (!m.whole) Store.remove('kv', codeOf(game)).catch(() => {}); // in case that is what went wrong
+  // in case that is what went wrong
+  if (!m.whole) Store.remove('kv', codeOf(game)).catch(() => {});
+  Store.remove('kv', drawingOf(game)).catch(() => {});
   Engine.broken = true;
   $('hint').textContent = 'The game stopped.';
   const auto = await momentOf(game);

@@ -16,6 +16,7 @@ const core = [
   ['core/check', 'the one-minute check, and the work a field takes', /6 of 6/],
   ['core/translate', 'interpreted and translated code do the same', /Both ways are the same/],
   ['core/safari', "the core in Safari's engine", /6 of 6[^]*Both ways are the same/],
+  ['core/picture', 'pictures for the screen, and drawing programs from before'],
   ['core/state', 'kept moments continue exactly', /fresh differ after -1 used and fresh after -1/, demo],
   ['core/rollback', 'going back and running again', /0 refused, 0 mismatches, end identical/, demo],
   ['core/ports', 'controllers coming and going', /identical to the saver/, demo],

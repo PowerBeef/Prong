@@ -131,6 +131,7 @@ function emulatorMain(scope) {
       losses: lostCount,
       graphics: { ...gpu.spent },
       programs: gpu.drawing?.made || 0,
+      expected: gpu.drawing?.expected || 0,
       inUse: core._web_stat(3) + core._web_stat(2),
       reused,
       translated: core._web_stat(7),
@@ -587,6 +588,7 @@ function emulatorMain(scope) {
     return !r ? null : r == 2 ? 'version' : 'damaged';
   }
 
+  const Patience = 1000; // ms that a kept moment may wait for the drawing programs it needs
   // What was translated in earlier sessions saves doing it again. It gets compiled while the game already runs.
   let reused = 0;
   async function reuse(code) {
@@ -628,6 +630,7 @@ function emulatorMain(scope) {
     async load(m) {
       // the cartridge first and the kept moment after it, so that a moment that no longer fits costs nothing else
       if (gpu.lost) await heal();
+      const drawing = gpu.drawing.expect(m.drawing || []);
       const rom = new Uint8Array(m.rom);
       let state = null,
         trouble = null;
@@ -663,6 +666,7 @@ function emulatorMain(scope) {
       if (state) {
         trouble = await insertState(state);
         if (trouble) insert(wanted);
+        else await Promise.race([drawing, rest(Patience)]); // the game goes on in the middle, and draws all of it at once
       }
       reused = 0;
       if (m.code) reuse(m.code);
@@ -747,6 +751,10 @@ function emulatorMain(scope) {
     // Translated code worth keeping for the next session, or nothing if there is none that isn't kept already.
     async code() {
       return core._web_code_unsaved() ? squeeze(core.keepCode()) : null;
+    },
+    // The drawing programs that this game used, for its next start.
+    drawing() {
+      return gpu.drawing?.uses() || [];
     },
     shot(m) {
       return capture(m.width);

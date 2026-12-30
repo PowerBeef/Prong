@@ -45,9 +45,10 @@ const int MAX_TILES_X = MAX_WIDTH / 8;
 
 void main()
 {
-    int x = int(gl_GlobalInvocationID.x);
-    int y = int(gl_GlobalInvocationID.y);
-    ivec2 tile = ivec2(gl_WorkGroupID.xy);
+    uvec2 pixel = gl_GlobalInvocationID.xy + first_tile() * 8u;
+    int x = int(pixel.x);
+    int y = int(pixel.y);
+    ivec2 tile = ivec2(gl_WorkGroupID.xy + first_tile());
 
     int linear_tile = tile.x + tile.y * MAX_TILES_X;
     int linear_tile_base = linear_tile * TILE_BINNING_STRIDE;
@@ -56,7 +57,7 @@ void main()
     if (coarse_binned == 0u)
         return;
 
-    init_tile(gl_GlobalInvocationID.xy,
+    init_tile(pixel,
               globals.fb_width, globals.fb_height,
               globals.fb_addr_index, globals.fb_depth_addr_index);
 
@@ -85,7 +86,7 @@ void main()
         }
     }
 
-    finish_tile(gl_GlobalInvocationID.xy,
+    finish_tile(pixel,
                 globals.fb_width, globals.fb_height,
                 globals.fb_addr_index, globals.fb_depth_addr_index);
 }

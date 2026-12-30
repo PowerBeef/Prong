@@ -13,7 +13,7 @@ for f in ['tmem_update.comp','span_setup.comp','tile_binning_combined.comp','ube
     if r.returncode: print(n,(r.stdout+r.stderr)[:3000]); continue
     out[n]=open(O+n+'.wgsl').read(); print(n,len(out[n]))
 C=open(S+'vi_common.wgsl').read()
-for f in ['vi_filter','vi_scale','present']:
+for f in ['upload','vi_filter','vi_scale','present']:
     if not os.path.exists(S+f+'.wgsl'): continue
     out[f]=open(S+f+'.wgsl').read().replace('//include vi_common\n',C)
     open(O+f+'.wgsl','w').write(out[f])

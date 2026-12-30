@@ -6,8 +6,11 @@
   "programs": 0,
   "lookups": 0,
   "passes": 2.893,
+  "tiles": 2877.927,
+  "filtered": 0.763,
   "submits": 1.748,
-  "sent": 136795.751,
+  "sent": 136999.573,
+  "uploads": 0.262,
   "copies": 1094.684,
   "waits": 0.013
 }

@@ -113,7 +113,7 @@ auto Vulkan::reset() -> void {
   std::memset(M::owner, M::OwnedByCPU, M::size >> M::PageBits);
   gpu->queueSize = gpu->queueOffset = 0;
   gpu->processor.init();
-  gpu->vi = {};
+  gpu->vi = {}; ::RDP::recorder.changed();
 }
 
 auto Vulkan::render() -> bool {
@@ -189,10 +189,12 @@ auto Vulkan::frame() -> void {
 }
 
 
+static u32 pinnedPicture = 0;
 auto Vulkan::writeWord(u32 address, u32 data) -> void {
   #if defined(RDP_TRACE)
   viRegisters[address & 31] = data;
   #endif
+  if(pinnedPicture && ::RDP::VIRegister(address) == ::RDP::VIRegister::Origin) data = pinnedPicture;
   gpu->vi.set_vi_register(::RDP::VIRegister(address), data);
 }
 
@@ -244,3 +246,7 @@ extern "C" __attribute__((used, visibility("default"), export_name("web_replay")
 void trace_flushed_hook() { ares::Nintendo64::flushed(); }
 #endif
 extern "C" void rdp_flush_web() { rdp_flush(); }
+//For tests: the next picture for the screen is made from the start, even if it is the same as the last one.
+extern "C" __attribute__((used, visibility("default"), export_name("web_picture_anew"))) void web_picture_anew() { ::RDP::recorder.changed(); }
+//And the screen shows one place in memory from here on, whatever the game says: also while it is being drawn there.
+extern "C" __attribute__((used, visibility("default"), export_name("web_picture_pin"))) void web_picture_pin(u32 address) { ares::Nintendo64::pinnedPicture = address; }

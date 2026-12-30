@@ -1,7 +1,7 @@
 addToLibrary({
   $gpuHost: {},
-  gpu_copy__deps: ['$gpuHost'],
-  gpu_copy: (word, byte, bytes, hidden) => Module.gpu?.copy(word >>> 0, byte >>> 0, bytes >>> 0, hidden >>> 0),
+  gpu_upload__deps: ['$gpuHost'],
+  gpu_upload: (u, pages) => Module.gpu?.upload(u, pages),
   gpu_pass: (u, tmem, jobs, bx, by, bz, sx, sy, ...used) =>
     Module.gpu?.pass(u, tmem, jobs, bx, by, bz, sx, sy, ...used),
   gpu_scanout: (u, fw, fh, x, y, w, h, height, field) => Module.gpu?.scanout(u, fw, fh, x, y, w, h, height, field),

@@ -90,10 +90,11 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 | `core/programs` | 170 processor programs by PeterLemon, by the PASS and FAIL on their screens. `programs.json` lists what doesn't pass yet |
 | `core/translate` | Interpreted and translated code do the same: 20,000 random pieces of code, 10,000 random programs for the RSP, and a game played seven ways |
 | `core/safari` | The core in Safari's engine, with a fault in it that Prong has to notice |
+| `core/picture` | What saves work for the graphics chip never shows: pictures that are not made again, and drawing programs kept from before |
 | `core/state`, `rollback`, `ports`, `lost` | Kept moments, going back in time, controllers, a graphics device that goes away |
 | `failures` | Broken graphics, engines, moments and storage. Nothing good may be lost |
 | `builds` | Names of builds, the report, rooms with two versions |
-| `code` | Translated code kept from one session to the next; code of another build or damaged code |
+| `code` | Translated code and the list of drawing programs, kept from one session to the next; code of another build or damaged code |
 | `lag`, `life`, `relay` | Online play, also over a bad connection |
 | `phone` | What a picture costs an Android phone: the ARM instructions of Bumper Stars, counted on a make-believe phone that `test/phone/setup.sh` makes the first time. It fails when they grow by more than 3 % |
 | `site` | The website, with its offline copy, at its real address. Needs `openssl` |

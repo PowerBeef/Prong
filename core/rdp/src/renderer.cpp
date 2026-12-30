@@ -1,5 +1,6 @@
 // Primitive set-up, state tracking and TMEM uploads, from paraLLEl-RDP's rdp_renderer.cpp.
 // Copyright (c) 2020 Themaister, MIT licence.
+#include <cstdlib>
 #include "rdp.hpp"
 #define LOGE(...) ((void)0)
 
@@ -658,6 +659,7 @@ void Renderer::draw_shaded_primitive(TriangleSetup &setup, const AttributeSetup 
 	fixup_triangle_setup(setup);
 
 	update_deduced_height(setup);
+	update_box(setup);
 	stream.span_info_offsets.add(allocate_span_jobs(setup));
 	stream.triangle_setup.add(setup);
 
@@ -742,6 +744,51 @@ void Renderer::update_deduced_height(const TriangleSetup &setup)
 	fb.deduced_height = std::max(fb.deduced_height, uint32_t(height));
 }
 
+// What bin_primitive() in binning.h works out for one tile, for the whole picture as one. So no tile outside can have
+// anything of this primitive in it.
+void Renderer::update_box(const TriangleSetup &setup)
+{
+	const auto &scissor = stream.scissor_state;
+	int start_y = std::max({ 0, (int(scissor.ylo) >> 2) * SUBPIXELS_Y, int(setup.yh) });
+	int end_y = std::min(((int(scissor.yhi) + 3) >> 2) * SUBPIXELS_Y - 1, int(setup.yl) - 1);
+	if (end_y < start_y)
+		return;
+
+	int left = INT32_MAX, right = INT32_MIN;
+	bool overflow = false;
+	const auto edge = [](int y, int slope, int x) -> int {
+		int64_t v = int64_t(y) * slope + uint32_t(x);
+		int high = int(v >> 32);
+		return high > 0 ? INT32_MAX : high < -1 ? INT32_MIN : int(v);
+	};
+	for (int y : { start_y, end_y, std::clamp(setup.ym - 1, start_y, end_y), std::clamp(int(setup.ym), start_y, end_y) })
+	{
+		int from_yh = y - (setup.yh & ~(SUBPIXELS_Y - 1));
+		int xh = edge(from_yh, setup.dxhdy, setup.xh) >> 15;
+		int xl = (y < setup.ym ? edge(from_yh, setup.dxmdy, setup.xm) : edge(y - setup.ym, setup.dxldy, setup.xl)) >> 15;
+		if (!(setup.flags & TRIANGLE_SETUP_FLIP_BIT))
+			std::swap(xh, xl);
+		left = std::min(left, xh);
+		right = std::max(right, xl);
+		overflow |= std::max(std::abs(xh), std::abs(xl)) > 2047;
+	}
+	if (overflow)
+		left = 0, right = INT32_MAX;
+
+	int bias = (setup.flags & TRIANGLE_SETUP_FILL_COPY_RASTER_BIT) ? 4 : 3;
+	int scissor_left = int(scissor.xlo) >> 2, scissor_right = ((int(scissor.xhi) + bias) >> 2) - 1;
+	left = std::max(std::min(std::max(left, scissor_left), scissor_right), 0);
+	right = std::min(std::min(std::max(right, scissor_left), scissor_right), int(fb.width) - 1);
+	if (left > right)
+		return;
+
+	auto &box = stream.box;
+	box.x0 = std::min(box.x0, left);
+	box.x1 = std::max(box.x1, right);
+	box.y0 = std::min(box.y0, start_y >> 2);
+	box.y1 = std::max(box.y1, end_y >> 2);
+}
+
 bool Renderer::need_flush() const
 {
 	bool cache_full =
@@ -774,6 +821,7 @@ void Renderer::reset_context()
 	stream.span_info_offsets.reset();
 	stream.span_info_jobs.reset();
 	stream.max_shaded_tiles = 0;
+	stream.box = {};
 
 	fb.deduced_height = 0;
 	fb.color_write_pending = false;
@@ -782,32 +830,15 @@ void Renderer::reset_context()
 	stream.tmem_upload_infos.clear();
 }
 
-uint32_t Renderer::get_byte_size_for_bound_color_framebuffer() const
+uint32_t Renderer::color_bytes_per_pixel() const
 {
-	unsigned pixel_count = fb.width * fb.deduced_height;
-	unsigned byte_count;
 	switch (fb.fmt)
 	{
-	case FBFormat::RGBA8888:
-		byte_count = pixel_count * 4;
-		break;
-
+	case FBFormat::RGBA8888: return 4;
 	case FBFormat::RGBA5551:
-	case FBFormat::IA88:
-		byte_count = pixel_count * 2;
-		break;
-
-	default:
-		byte_count = pixel_count;
-		break;
+	case FBFormat::IA88: return 2;
+	default: return 1;
 	}
-
-	return byte_count;
-}
-
-uint32_t Renderer::get_byte_size_for_bound_depth_framebuffer() const
-{
-	return fb.width * fb.deduced_height * 2;
 }
 
 void Renderer::set_tile(uint32_t tile, const TileMeta &meta)

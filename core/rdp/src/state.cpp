@@ -75,6 +75,7 @@ static auto beforeGpuWrite(u32 first, u32 count) -> void {
     while(page + run < first + count && savedIn[page + run] != frameNumber + 1) savedIn[page + run++] = frameNumber + 1;
     u32 bytes = run << Bits;
     if(gpuHead + bytes > GpuLogBytes) gpuHead = 0;
+    ::RDP::recorder.flush_uploads();
     //older frames whose log gets overwritten can't be returned to any more
     for(u32 n = 1; n < Depth; n++) {
       auto& old = epochs[(current + n) % Depth];
@@ -160,6 +161,7 @@ API bool web_restore(u32 frame) {
     }
     for(auto& range : epoch.gpuPages) {
       gpu_log_pages(range.first << Bits, range.offset, range.count << Bits, 1);
+      ::RDP::recorder.changed(range.first, range.count);
       std::memset(Page::pageOwner + range.first, Page::OwnedByGPU, range.count);
     }
   }

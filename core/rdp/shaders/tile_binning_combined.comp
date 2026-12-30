@@ -50,7 +50,7 @@ shared uint merged_mask_shared;
 void main()
 {
     int group_index = int(gl_WorkGroupID.x);
-    ivec2 meta_tile = ivec2(gl_WorkGroupID.yz);
+    ivec2 meta_tile = ivec2(gl_WorkGroupID.yz + (first_tile() >> uvec2(3u, 2u)));
 
     const int TILES_X = 8;
     const int TILES_Y = 32 >> 3;
