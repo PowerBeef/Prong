@@ -289,7 +289,7 @@ index 41964d4..8d96d33 100644
    }
  }
 diff --git a/ares/n64/cpu/cpu.hpp b/ares/n64/cpu/cpu.hpp
-index b51000d..2e64eb4 100644
+index b51000d..8ff464e 100644
 --- a/ares/n64/cpu/cpu.hpp
 +++ b/ares/n64/cpu/cpu.hpp
 @@ -1,5 +1,9 @@
@@ -403,7 +403,19 @@ index b51000d..2e64eb4 100644
    } ipu;
  
    //algorithms.cpp
-@@ -972,6 +1006,9 @@ struct CPU : Thread {
+@@ -737,6 +771,11 @@ struct CPU : Thread {
+     auto setFloatingPointMode(bool) -> void;
+ 
+     r64 r[32];
++    //For translated code (web/translate.cpp): whether the usual rounding applies and inexact results are nothing new, and
++    //the last operation, from which `cause` follows once somebody looks at it.
++    u8  easy = 0;
++    u8  late = 0;
++    r64 lateA, lateB;
+ 
+     struct Coprocessor {
+       static constexpr u8 revision = 0x00;
+@@ -972,6 +1011,9 @@ struct CPU : Thread {
    auto COP3() -> void;
    auto INVALID() -> void;
  
@@ -413,7 +425,7 @@ index b51000d..2e64eb4 100644
    //recompiler.cpp, recompiler-fpu.cpp, recompiler-ipu.cpp
    struct Recompiler : recompiler::generic {
      CPU& self;
-@@ -1250,6 +1287,7 @@ struct CPU : Thread {
+@@ -1250,6 +1292,7 @@ struct CPU : Thread {
      std::vector<Section*> sections;
      std::vector<u8> sectionDirty;
    } recompiler{*this};
@@ -421,7 +433,7 @@ index b51000d..2e64eb4 100644
    s64 jitClockTarget = 0;
    s64 countClock = 0;
  
-@@ -1320,6 +1358,11 @@ struct CPU : Thread {
+@@ -1320,6 +1363,11 @@ struct CPU : Thread {
      n64 excMask;
    } emuxState;
  

@@ -165,8 +165,9 @@ API void web_flush() { rdp_flush_web(); }  // hands all pending drawing to the G
 API u8* web_page_owner() { return ares::Nintendo64::RDRAM::Writable::pageOwner; }
 #endif
 API void web_jit_reset() { using namespace ares::Nintendo64; cpu.recompiler.forget(); rsp.recompiler.forget(); }
-API void web_direct(u32 way) { ares::Nintendo64::cpu.recompiler.direct = way; }  // before anything runs: 0 where functions may not lead to each other
+API void web_direct(u32 way) { ares::Nintendo64::cpu.recompiler.direct = way; }  // before anything runs: 0 where functions may not jump to each other
 API void web_idle(bool skip) { ares::Nintendo64::cpu.recompiler.skipIdle = skip; }  // for tests: idle loops are run or skipped
+API void web_hot(u32 calculations) { ares::Nintendo64::cpu.recompiler.hot = calculations; }  // for tests: when a window is written in the full form, 0 for at once
 API void web_threshold(u32 runs) { ares::Nintendo64::cpu.recompiler.threshold = ares::Nintendo64::rsp.recompiler.threshold = runs; }  // for tests: when a block is translated, 0 for never
 // Translated code from one session to the next. web_code_save() leaves it at web_code_data(). web_code_load() takes it
 // from there and leaves a module; the page has it compiled and reports each function with web_code_ready().

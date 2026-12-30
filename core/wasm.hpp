@@ -10,9 +10,9 @@ using Bytes = std::vector<u8>;
 inline auto leb(Bytes& o, u64 v) -> void { do { u8 b = v & 127; v >>= 7; if(v) b |= 128; o.push_back(b); } while(v); }
 inline auto sleb(Bytes& o, s64 v) -> void { for(;;) { u8 b = v & 127; v >>= 7; if(v == 0 && !(b & 64) || v == -1 && b & 64) { o.push_back(b); return; } o.push_back(b | 128); } }
 
-enum : u8 { I32 = 0x7f, I64 = 0x7e, V128 = 0x7b, Void = 0x40 };
+enum : u8 { I32 = 0x7f, I64 = 0x7e, F32 = 0x7d, F64 = 0x7c, V128 = 0x7b, Void = 0x40 };
 enum : u8 {
-  block_ = 0x02, loop_ = 0x03, if_ = 0x04, else_ = 0x05, end_ = 0x0b, br = 0x0c, br_if = 0x0d, br_table = 0x0e, return_ = 0x0f, call_ = 0x10, return_call_indirect = 0x13, drop_ = 0x1a,
+  block_ = 0x02, loop_ = 0x03, if_ = 0x04, else_ = 0x05, end_ = 0x0b, br = 0x0c, br_if = 0x0d, br_table = 0x0e, return_ = 0x0f, call_ = 0x10, call_indirect, return_call_indirect = 0x13, drop_ = 0x1a,
   i32_load = 0x28, i64_load = 0x29, i32_load8_s = 0x2c, i32_load8_u, i32_load16_s, i32_load16_u, i64_load8_s = 0x30, i64_load8_u, i64_load16_s, i64_load16_u, i64_load32_s, i64_load32_u,
   i32_store = 0x36, i64_store = 0x37, i32_store8 = 0x3a, i32_store16, i64_store8 = 0x3c, i64_store16, i64_store32,
   i32_eqz = 0x45, i32_eq, i32_ne, i32_lt_s, i32_lt_u, i32_gt_s, i32_gt_u, i32_le_s, i32_le_u, i32_ge_s, i32_ge_u,
@@ -21,6 +21,15 @@ enum : u8 {
   i64_add = 0x7c, i64_sub, i64_mul, i64_div_s, i64_div_u, i64_rem_s, i64_rem_u, i64_and, i64_or, i64_xor, i64_shl, i64_shr_s, i64_shr_u, i64_rotl,
   i32_wrap = 0xa7, i64_extend_s = 0xac, i64_extend_u = 0xad, i32_extend8_s = 0xc0, i32_extend16_s, i64_extend32_s = 0xc4,
 };
+//Numbers with a decimal point.
+enum : u8 {
+  f32_load = 0x2a, f32_store = 0x38, f32_eq = 0x5b, f32_ne, f32_lt, f32_gt, f32_le, f32_ge,
+  f32_abs = 0x8b, f32_neg, f32_ceil, f32_floor, f32_trunc, f32_nearest, f32_sqrt, f32_add, f32_sub, f32_mul, f32_div,
+  i32_trunc_f32 = 0xa8, i32_trunc_f64 = 0xaa, f32_convert_i32 = 0xb2, f32_demote = 0xb6, f64_convert_i32, f64_promote = 0xbb,
+  i32_reinterpret, i64_reinterpret, f32_reinterpret, f64_reinterpret,
+};
+//The same instruction for 64-bit numbers.
+constexpr auto wider(u8 o) -> u8 { return o < f32_eq ? o + 1 : o < f32_abs ? o + 6 : o + 14; }
 //after the prefix 0xfd
 enum : u8 {
   v128_load = 0, v128_store = 11, v128_const, i8x16_shuffle, i8x16_swizzle, i8x16_splat, i16x8_splat, i32x4_splat,

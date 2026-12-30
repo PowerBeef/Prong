@@ -72,7 +72,7 @@ struct QuickFloat {
     auto& csr = cpu.fpu.csr;
     u32 cause = (u32)inexact << Status::InexactBit;
     if(csr.enable.data & cause) return false;
-    csr.cause.data = cause; csr.flag.data |= cause;
+    csr.cause.data = cause; csr.flag.data |= cause; cpu.fpu.late = 0;
     return true;
   }
   static auto put(u32 fd, f32 v) -> bool { cpu.fpu.r[fd].u64 = std::bit_cast<u32>(v); return true; }
@@ -88,7 +88,7 @@ struct QuickFloat {
   }
   template<typename T> static auto compare(u32 fs, u32 ft, u32 condition) -> bool {
     T a = get<T>(fs), b = get<T>(ft); if(a != a || b != b) return false;
-    cpu.fpu.csr.cause.data = 0;
+    cpu.fpu.csr.cause.data = 0; cpu.fpu.late = 0;
     cpu.fpu.csr.compare = (condition & 2 && a == b) || (condition & 4 && a < b);
     return true;
   }
@@ -113,6 +113,37 @@ struct QuickFloat {
     return done((f64)r != (f64)f) && put(fd, r);
   }
 };
+
+//Functions in the full form only note what the last operation was, as one of these, and its operands.
+enum Late : u8 { LateNone, LateExact, LateS, LateD = LateS + Sqrt + 1, LateInteger = LateD + Sqrt + 1, LateDemote, LateTruncS, LateTruncD, LateNearS, LateNearD };
+
+//Here follows what it leaves in `cause`. All of these operations took the quick way.
+auto CPU::Recompiler::settleFloat() -> void {
+  auto& fpu = self.fpu; u32 late = fpu.late; if(likely(!late)) return;
+  fpu.late = 0;
+  bool inexact = false;
+  auto a = fpu.lateA, b = fpu.lateB;
+  auto operation = [&]<typename T>(u32 o, T a, T b) {
+    T r;
+    if(o == Add) calculate<Add>(a, b, r, inexact);
+    if(o == Sub) calculate<Sub>(a, b, r, inexact);
+    if(o == Mul) calculate<Mul>(a, b, r, inexact);
+    if(o == Div) calculate<Div>(a, b, r, inexact);
+    if(o == Sqrt) calculate<Sqrt>(a, b, r, inexact);
+  };
+  switch(late) {
+  case LateExact: break;
+  case LateS ... LateS + Sqrt: operation(late - LateS, (f32)a.f32, (f32)b.f32); break;
+  case LateD ... LateD + Sqrt: operation(late - LateD, (f64)a.f64, (f64)b.f64); break;
+  case LateInteger: inexact = (s64)(f32)a.s32 != a.s32; break;
+  case LateDemote: inexact = (f32)a.f64 != a.f64; break;
+  case LateTruncS: inexact = __builtin_truncf(a.f32) != a.f32; break;
+  case LateTruncD: inexact = __builtin_trunc(a.f64) != a.f64; break;
+  case LateNearS: inexact = __builtin_nearbyintf(a.f32) != a.f32; break;
+  case LateNearD: inexact = __builtin_nearbyint(a.f64) != a.f64; break;
+  }
+  fpu.csr.cause.data = (u32)inexact << FPU::ControlStatus::InexactBit;
+}
 
 //The operands of a float instruction: the first follows the mode that pairs registers, the others don't.
 auto CPU::Recompiler::quickFloat(u32 i) -> bool {
@@ -244,6 +275,7 @@ auto CPU::Recompiler::interpret(Window& window, u32 n) -> u32 {
 //A function keeps no clock: `budget` is what was left of it at the start of the window, and `before` says how far it is.
 auto CPU::Recompiler::assist(u32 n, u32 taken) -> u32 {
   auto& window = *active; auto& op = window.ops[n];
+  settleFloat();
   u64 vaddr = window.vaddr + n * 4;
   self.clock = self.jitClockTarget - self.ipu.budget + op.before;
   auto& pipeline = self.pipeline;
@@ -255,6 +287,7 @@ auto CPU::Recompiler::assist(u32 n, u32 taken) -> u32 {
     if(taken) pipeline.state |= Pipeline::EndBlock, pipeline.nextpc = op.flags & Op::Dynamic ? self.ipu.target : window.vaddr + op.target;
   }
   if(execute(op)) return 1;
+  lookFloat();
   self.clock -= op.before + op.cost;
   self.ipu.budget = self.jitClockTarget - self.clock;
   return 0;
@@ -342,7 +375,7 @@ auto CPU::Recompiler::reset() -> void {
   sections.clear(); sections.resize(SectionCount);
   sectionDirty.assign(SectionCount, 0);
   for(auto& q : quick) q.vaddr = 1;
-  for(auto& jump : jumps) jump.address = Nowhere;
+  for(auto& jump : jumps) jump.clear();
   forgetPages();
   for(auto window : wanted) window->queued = false;
   wanted.clear(); waited = 0;
@@ -370,7 +403,7 @@ auto CPU::Recompiler::unlink(u32 index) -> void {
   if(sections[index]) for(auto list : sections[index]->blocks) for(auto block = list; block; block = block->next) {
     block->linked = false;
     u32 vaddr = block->window->vaddr + block->index * 4;
-    if(auto& jump = jumps[vaddr >> 2 & 0xfff]; jump.window == block->window) jump.address = Nowhere;
+    if(auto& jump = jumps[vaddr >> 2 & 0xfff]; jump.window == block->window) jump.clear();
   }
 }
 
@@ -544,7 +577,7 @@ auto CPU::Recompiler::run(Block* block) -> void {
     }
 
     entered = true;
-    if(onward && direct) {
+    if(onward) {
       u32 vaddr = window.vaddr + block->index * 4; auto& jump = jumps[vaddr >> 2 & 0xfff];
       if(jump.address != vaddr || jump.window != &window) {
         jump = {vaddr, window.key, block->function, block->entry, &window, activeSection, (s32)window.ops[block->index].before};
@@ -553,7 +586,9 @@ auto CPU::Recompiler::run(Block* block) -> void {
     }
     ipu.budget = self.jitClockTarget - self.clock + window.ops[block->index].before;
     webCount[3]++;
-    u32 exit = ((u32 (*)(r64*, u32))(uintptr_t)block->function)(&ipu.r[0], block->entry);
+    lookFloat();
+    u32 exit = ((u32 (*)(u32, u32))(uintptr_t)block->function)(0, block->entry);
+    settleFloat();
     if(exit == Over) break;
     //one function may have led to another
     auto& last = *active;
@@ -607,9 +642,14 @@ using namespace wasm;
 //Functions of the core that generated code may call, in the order of the imports.
 enum Import : u32 { Assist, AssistDelay, FillLine, Long, FloatAny, AddS, SubS, MulS, DivS, AddD, SubD, MulD, DivD, CompareS, CompareD, Bring, Shortly, Imports };
 
+//The parameters of every function: how deep in calls it is (0 where functions jump to each other), and the number of the entry.
+enum Parameter : u32 { Depth, Entry };
+
 struct Writer {
   using R = CPU::Recompiler; using Op = R::Op;
   R::Window& window;
+  const bool full;                              //the form of the function
+  bool light = false;                           //it calculates in the short form
   Bytes b;
   std::vector<u8> locals;                       //types, after the two parameters
   enum : u32 { Lo = 32, Hi = 33, Registers = 34 };
@@ -617,20 +657,22 @@ struct Writer {
   bool held[Registers], small[Registers];       //its value is in the local; it is a 32-bit number
   bool fixed[Registers]; s64 value[Registers];  //its value is known
   s32 address = -1, line = -1, wide = -1, taken = -1;
-  s32 how = -1, where = -1, spent = -1;          //what onward() needs to know
+  s32 how = -1, where = -1, spent = -1;         //what onward() needs to know
+  bool leads = false;                           //onward() is needed
   bool reaches = false;                         //the block before goes on into this one
   u32 depth = 0;                                //blocks around the code, inside the one that Over leaves
   u32 n = 0;                                    //the instruction at work
   u32 count = 0;                                //instructions so far
   enum : u32 { Not, Always, Maybe } branch = Not;  //what a delay slot knows about the branch before it
 
-  Writer(R::Window& window) : window(window) { for(auto& s : slot) s = -1; }
+  Writer(R::Window& window, bool full) : window(window), full(full) { for(auto& s : slot) s = -1; }
 
   auto op(u8 v) -> void { b.push_back(v); }
   Hints hints;
   auto rarely(u8 v) -> void { hints.push_back({(u32)b.size(), 0}); op(v); }   //a branch that is hardly ever taken
   auto mostly(u8 v) -> void { hints.push_back({(u32)b.size(), 1}); op(v); }   //and one that nearly always is
   auto local(u8 type) -> u32 { locals.push_back(type); return locals.size() + 1; }
+  auto need(s32& l, u8 type) -> u32 { if(l < 0) l = local(type); return l; }
   auto get(u32 l) -> void { op(0x20); leb(b, l); }
   auto set(u32 l) -> void { op(0x21); leb(b, l); }
   auto tee(u32 l) -> void { op(0x22); leb(b, l); }
@@ -642,7 +684,12 @@ struct Writer {
   template<typename T> static auto fixedAt(T& field) -> u32 { return (u32)(uintptr_t)&field; }
 
   auto has(u32 index) -> bool { for(auto part : parts) if(part->index == index) return true; return false; }
-  auto forget() -> void { for(u32 r = 0; r < Registers; r++) held[r] = small[r] = fixed[r] = false; fixed[0] = small[0] = true; value[0] = 0; }
+  auto forget() -> void {
+    for(u32 r = 0; r < Registers; r++) held[r] = small[r] = fixed[r] = false;
+    fixed[0] = small[0] = true; value[0] = 0;
+    for(u32 r = 0; r < 32; r++) lostReal(r);
+    knowsEasy = false;
+  }
   static auto offset(u32 r) -> u32 { return at(cpu.ipu.r[0]) + r * 8; }
 
   //---- registers ----
@@ -667,21 +714,21 @@ struct Writer {
   auto lost(u32 r) -> void { if(r) held[r] = small[r] = fixed[r] = false; }
 
   //---- leaving, and calling the core ----
-  auto leave(R::Op const&, u32) -> void = delete;
   auto exit(u32 kind) -> void { i32(n << ExitBits | kind); op(return_); }
   auto exitIf(u32 kind) -> void { rarely(if_); op(Void); exit(kind); op(end_); }
   //Leaves for code that isn't part of this function, whose address is on the stack. If time is left, onward() goes there.
-  auto away(u32 kind, u32 extraDepth) -> void {
+  auto away(u32 kind) -> void {
     auto& o = window.ops[n];
-    if(!cpu.recompiler.direct || !(window.key & R::Kernel) || o.flags & R::Op::Loose) { op(drop_); return exit(kind); }
-    if(how < 0) how = local(I32), where = local(I32), spent = local(I32);
-    set(where); i32(n << ExitBits | kind); set(how); i32(o.before + o.cost); set(spent); op(br); leb(b, depth + 1 + extraDepth);
+    if(!(window.key & R::Kernel) || o.flags & Op::Loose) { op(drop_); return exit(kind); }
+    leads = true;
+    set(need(where, I32)); i32(n << ExitBits | kind); set(need(how, I32)); i32(o.before + o.cost); set(need(spent, I32)); op(br); leb(b, depth + 1);
   }
   auto onward() -> void;
   auto top() -> void { op(br); leb(b, depth - 1); }  //back to where the entry is looked at
   auto overIf() -> void { rarely(br_if); leb(b, depth); }
   auto call(u32 f) -> void { op(call_); leb(b, f); }
   auto assist() -> void {
+    note();
     i32(n);
     if(branch == Not) call(Assist);
     else { if(branch == Always) i32(1); else get(taken); call(AssistDelay); }
@@ -766,10 +813,15 @@ struct Writer {
     return o + (r & ~1) * 8 + (!wide && r & 1 ? 4 : 0);
   }
   auto loadFloat(u32 ft, u32 rs, s16 offset, bool wide) -> void {
-    access(rs, offset, wide ? 8 : 4, false, [] {}, [&](auto&& where, u32 memoryOffset) {
+    lostCell(ft);
+    bool keeps = full && (window.key & R::Float64 || !(ft & 1)); auto& real = reals[wide][ft]; u32 type = wide ? F64 : F32;
+    access(rs, offset, wide ? 8 : 4, false, [&] { if(keeps) loadReal(ft, wide); }, [&](auto&& where, u32 memoryOffset) {
       base(); where(); memory(wide ? i64_load : i32_load, memoryOffset); if(wide) i64(32), op(i64_rotl);
+      if(keeps) tee(need(spare[wide].pattern, wide ? I64 : I32));
       memory(wide ? i64_store : i32_store, cell(ft, wide));
+      if(keeps) get(spare[wide].pattern), op(wide ? f64_reinterpret : f32_reinterpret), set(need(real.slot, type));
     });
+    if(keeps) real.held = true, real.fine = false;
   }
   auto saveFloat(u32 ft, u32 rs, s16 offset, bool wide) -> void {
     access(rs, offset, wide ? 8 : 4, true, [] {}, [&](auto&& where, u32 memoryOffset) {
@@ -777,6 +829,75 @@ struct Writer {
       memory(wide ? i64_store : i32_store, memoryOffset);
     });
   }
+
+  //---- numbers with a decimal point ----
+  // The registers of the float unit are always in memory, too, but the full form keeps their values at hand as 32-bit and
+  // as 64-bit numbers. `easy` is 1 as long as the usual rounding applies, inexact results are nothing new, and all numbers
+  // looked at so far are zero or ordinary. An operation then takes the quick way if its result is an ordinary number, too.
+  // What it leaves in `cause` takes longer to work out than the operation itself, and the next one replaces it. So the
+  // last operation is only noted, for Recompiler::settleFloat(), and that not before somebody might want to know.
+  struct Real { s32 slot = -1; bool held = false, fine = false; };  //its local, whether the value is there, and whether `easy` knows it
+  struct Spare { s32 first = -1, second = -1, result = -1, pattern = -1; };
+  struct Note { bool any = false, wide = false; u32 operands = 0; };
+  Real reals[2][32]; Spare spare[2]; Note noting;
+  s32 easy = -1, kind = -1;
+  bool knowsEasy = false;
+
+  auto op(u8 o, bool wide) -> void { op(wide ? wider(o) : o); }
+  auto memory(u8 o, bool wide, u32 offset) -> void { memory(wide ? wider(o) : o, offset); }
+  auto lostReal(u32 r) -> void { reals[0][r].held = reals[1][r].held = false; }
+  auto lostCell(u32 r) -> void { lostReal(r); lostReal(r & ~1); }  //one of a pair, maybe
+  auto loadReal(u32 r, bool wide) -> void { i32(0); memory(f32_load, wide, at(cpu.fpu.r[r])); set(need(reals[wide][r].slot, wide ? F64 : F32)); }
+  auto real(u32 r, bool wide) -> void { auto& it = reals[wide][r]; if(!it.held) loadReal(r, wide), it.held = true, it.fine = false; get(it.slot); }
+  auto knowEasy() -> void { if(!knowsEasy) i32(0), memory(i32_load8_u, at(cpu.fpu.easy)), set(need(easy, I32)), knowsEasy = true; }
+  //Takes a number from the stack and leaves whether it is ordinary, as ordinary() and ordinaryResult() do.
+  template<typename T> auto ordinary(bool result) -> void {
+    using S = Shape<T>; constexpr bool wide = sizeof(T) == 8; auto low = S::One << 1, span = (S::Top << 1) - low;
+    auto number = [&](u64 v) { if(wide) i64(v); else i32(v); };
+    op(wide ? i64_reinterpret : i32_reinterpret); number(1); op(wide ? i64_shl : i32_shl); if(!result) tee(need(spare[wide].pattern, wide ? I64 : I32));
+    number(low + result); op(wide ? i64_sub : i32_sub); number(span - result); op(wide ? i64_lt_u : i32_lt_u);
+    if(!result) get(spare[wide].pattern), op(wide ? i64_eqz : i32_eqz), op(i32_or);
+  }
+  auto ordinary(bool wide, bool result) -> void { if(wide) ordinary<f64>(result); else ordinary<f32>(result); }
+  //Has `easy` take a register into account.
+  auto check(u32 r, bool wide) -> void {
+    auto& it = reals[wide][r]; if(it.held && it.fine) return;
+    real(r, wide); ordinary(wide, false); get(easy); op(i32_and); set(easy); it.fine = true;
+  }
+  auto note() -> void {
+    if(!noting.any) return;
+    auto& s = spare[noting.wide];
+    if(noting.operands > 0) i32(0), get(s.first), memory(f32_store, noting.wide, at(cpu.fpu.lateA));
+    if(noting.operands > 1) i32(0), get(s.second), memory(f32_store, noting.wide, at(cpu.fpu.lateB));
+    i32(0); get(kind); memory(i32_store8, at(cpu.fpu.late));
+  }
+  auto noted() -> void { note(); noting = {}; }
+  //Whether the quick way can be taken is on the stack. If not, the core does it. `fd` is where the result goes, None for
+  //one that isn't a number with a decimal point.
+  enum : u32 { None = 32 };
+  template<typename F> auto either(u32 helper, u32 argument, u32 fd, bool wide, u32 newKind, Note newNote, F&& quick) -> void {
+    need(kind, I32);
+    op(i32_eqz); rarely(if_); op(Void); depth++;
+    note(); inCore(helper, argument);
+    if(fd != None) loadReal(fd, wide), get(reals[wide][fd].slot), ordinary(wide, false), get(easy), op(i32_and), set(easy);
+    i32(LateNone); set(kind);
+    op(else_); quick(); i32(newKind); set(kind);
+    op(end_); depth--;
+    noting = newNote;
+    if(fd != None) lostReal(fd), reals[wide][fd].held = reals[wide][fd].fine = true;
+  }
+  //Stores the number in `result`.
+  auto keep(u32 fd, bool wide) -> void {
+    i32(0); get(spare[wide].result);
+    if(wide) memory(f32_store, true, at(cpu.fpu.r[fd])); else op(i32_reinterpret), op(i64_extend_u), memory(i64_store, at(cpu.fpu.r[fd]));
+    get(spare[wide].result); set(need(reals[wide][fd].slot, wide ? F64 : F32));
+  }
+  auto inCore(u32 helper, u32 argument) -> void {
+    if(branch != Not) { base(); if(branch == Always) i32(1); else get(taken); memory(i32_store, at(cpu.ipu.taken)); }
+    i32(argument); call(helper); overIf();
+  }
+  auto calculate(u32 i, u32 fs) -> bool;
+  static auto calculates(u32 i) -> bool { return i >> 26 == 0x11 && (i >> 21 & 31) >= 16 && (i & 63) != 6; }
 
   auto function() -> Code;
   auto segment(u32 from, u32 to) -> void;
@@ -786,7 +907,8 @@ struct Writer {
   auto floating(u32 i) -> void;
   auto condition(u32 i) -> s32;
   auto product(bool isSigned, u32 rs, u32 rt) -> void;
-  auto jump(u32 target) -> void;
+  auto within(u32 target, u32 kind) -> void;
+  auto jump() -> void;
   std::vector<R::Block*> parts, entries;  //what the function is made of, and where it can be entered
 };
 
@@ -806,7 +928,7 @@ auto Writer::condition(u32 i) -> s32 {
   case 0x01: if(!rs) return rt & 1; return sign(rt & 1 ? i64_ge_s : i64_lt_s);
   }
   //BC1
-  base(); i32(0); memory(i32_store8, at(cpu.fpu.csr.cause));
+  i32(LateExact); set(need(kind, I32)); noting = {true};
   base(); memory(i32_load8_u, at(cpu.fpu.csr.compare)); if(!(i >> 16 & 1)) op(i32_eqz);
   return -1;
 }
@@ -897,23 +1019,92 @@ auto Writer::special(u32 i) -> void {
   if(f >= 0x18 && f < 0x20) lost(Lo), lost(Hi);
 }
 
+// Writes a calculation out. Returns false for the rarer ones, which the core does in the full form as well.
+auto Writer::calculate(u32 i, u32 fs) -> bool {
+  u32 format = i >> 21 & 31, ft = i >> 16 & 31, fd = i >> 6 & 31, f = i & 63, argument = n | fd << 10 | fs << 15 | ft << 20;
+  bool wide = format == 17;
+  auto type = [](bool wide) { return wide ? F64 : F32; };
+  auto resultIsOrdinary = [&](bool wide) { tee(need(spare[wide].result, type(wide))); ordinary(wide, true); get(easy); op(i32_and); };
+  auto remember = [&](u32 r, bool wide, s32& to) { get(reals[wide][r].slot); set(need(to, type(wide))); };
+
+  if(format == 20 && (f == 0x20 || f == 0x21)) {  //CVT.S.W, CVT.D.W
+    wide = f == 0x21; knowEasy(); get(easy);
+    either(FloatAny, n, fd, wide, wide ? LateExact : LateInteger, {true, false, !wide}, [&] {
+      i32(0); memory(i32_load, at(cpu.fpu.r[fs])); if(!wide) tee(need(spare[0].pattern, I32)), op(f32_reinterpret), set(need(spare[0].first, F32)), get(spare[0].pattern);
+      op(wide ? f64_convert_i32 : f32_convert_i32); set(need(spare[wide].result, type(wide))); keep(fd, wide);
+    });
+    return true;
+  }
+  if(format != 16 && format != 17) return false;
+
+  if(f <= 4) {  //ADD, SUB, MUL, DIV, SQRT
+    static const u8 what[] = {f32_add, f32_sub, f32_mul, f32_div, f32_sqrt};
+    bool two = f < 4;
+    knowEasy(); check(fs, wide); if(two) check(ft, wide);
+    real(fs, wide); if(two) real(ft, wide); op(what[f], wide); resultIsOrdinary(wide);
+    either(two ? (wide ? AddD : AddS) + f : FloatAny, two ? argument : n, fd, wide, (wide ? LateD : LateS) + f, {true, wide, 1u + two}, [&] {
+      remember(fs, wide, spare[wide].first); if(two) remember(ft, wide, spare[wide].second);
+      keep(fd, wide);
+    });
+    return true;
+  }
+  if(f == 5 || f == 7) {  //ABS, NEG
+    knowEasy(); check(fs, wide); get(easy);
+    either(FloatAny, n, fd, wide, LateExact, {true}, [&] { real(fs, wide); op(f == 5 ? f32_abs : f32_neg, wide); set(need(spare[wide].result, type(wide))); keep(fd, wide); });
+    return true;
+  }
+  if(f == 0x0d || f == 0x24) {  //TRUNC.W, CVT.W
+    knowEasy(); check(fs, wide);
+    //what fits for certain: up to 2^31 - 128 and 2^31 - 1
+    real(fs, wide); op(f32_abs, wide); if(wide) i64(std::bit_cast<u64>(0x1p31 - 1)), op(f64_reinterpret); else i32(0x4eff'ffff), op(f32_reinterpret);
+    op(f32_le, wide); get(easy); op(i32_and);
+    either(FloatAny, n, None, false, (f == 0x0d ? LateTruncS : LateNearS) + wide, {true, wide, 1}, [&] {
+      remember(fs, wide, spare[wide].first);
+      i32(0); real(fs, wide); if(f == 0x24) op(f32_nearest, wide); op(wide ? i32_trunc_f64 : i32_trunc_f32); op(i64_extend_u); memory(i64_store, at(cpu.fpu.r[fd]));
+    });
+    lostReal(fd);
+    return true;
+  }
+  if(f == (wide ? 0x20 : 0x21)) {  //CVT.S.D, CVT.D.S
+    knowEasy(); check(fs, wide);
+    if(wide) real(fs, true), op(f32_demote), resultIsOrdinary(false); else get(easy);
+    either(FloatAny, n, fd, !wide, wide ? LateDemote : LateExact, {true, true, wide}, [&] {
+      if(wide) remember(fs, true, spare[1].first); else real(fs, false), op(f64_promote), set(need(spare[1].result, F64));
+      keep(fd, !wide);
+    });
+    return true;
+  }
+  if(f >= 0x30) {  //comparisons, which any number will do for
+    if(knowsEasy && reals[wide][fs].held && reals[wide][fs].fine && reals[wide][ft].held && reals[wide][ft].fine) get(easy);
+    else real(fs, wide), real(fs, wide), op(f32_eq, wide), real(ft, wide), real(ft, wide), op(f32_eq, wide), op(i32_and);
+    either(wide ? CompareD : CompareS, argument, None, false, LateExact, {true}, [&] {
+      i32(0);
+      if(f & 6) real(fs, wide), real(ft, wide), op((f & 6) == 6 ? f32_le : f & 2 ? f32_eq : f32_lt, wide); else i32(0);
+      memory(i32_store8, at(cpu.fpu.csr.compare));
+    });
+    return true;
+  }
+  return false;
+}
+
 auto Writer::floating(u32 i) -> void {
   u32 format = i >> 21 & 31, rt = i >> 16 & 31, fs = i >> 11 & 31, fd = i >> 6 & 31, f = i & 63;
   if(!(window.key & R::Float)) return assist();
   switch(format) {
   case 0: if(!rt) return; base(); base(); memory(i64_load32_s, cell(fs, false)); return store(rt, true);
   case 1: if(!rt) return; base(); base(); memory(i64_load, cell(fs, true)); return store(rt, false);
-  case 4: base(); read(rt); return memory(i64_store32, cell(fs, false));
-  case 5: base(); read(rt); return memory(i64_store, cell(fs, true));
+  case 4: lostCell(fs); base(); read(rt); return memory(i64_store32, cell(fs, false));
+  case 5: lostCell(fs); base(); read(rt); return memory(i64_store, cell(fs, true));
   }
-  if(format < 16) { assist(); return lost(rt); }
-  if(f == 6 && format < 18) { base(); base(); memory(i64_load, cell(fs, true)); return memory(i64_store, at(cpu.fpu.r[fd])); }
-  if(branch != Not) { base(); if(branch == Always) i32(1); else get(taken); memory(i32_store, at(cpu.ipu.taken)); }
+  if(format < 16) { assist(); noting = {}; return lost(rt); }  //what changes `easy` ends the window
+  if(f == 6 && format < 18) { lostReal(fd); base(); base(); memory(i64_load, cell(fs, true)); return memory(i64_store, at(cpu.fpu.r[fd])); }
   if(!(window.key & R::Float64)) fs &= ~1;
+  if(full && calculate(i, fs)) return;
   u32 which = FloatAny;
   if(format < 18 && f < 4) which = (format == 16 ? AddS : AddD) + f;
   if(format < 18 && f >= 0x30) which = format == 16 ? CompareS : CompareD;
-  i32(which == FloatAny ? n : n | fd << 10 | fs << 15 | rt << 20); call(which); overIf();
+  inCore(which, which == FloatAny ? n : n | fd << 10 | fs << 15 | rt << 20);
+  noting = {}; lostReal(fd);
 }
 
 //What Recompiler::shortly() can do.
@@ -978,46 +1169,45 @@ auto Writer::instruction(u32 i) -> void {
   }
 }
 
-// The branch before is taken. If it leads to a part of this function, that goes on right away as long as there is time.
-auto Writer::jump(u32 target) -> void {
-  auto& op_ = window.ops[n];
-  if(op_.flags & Op::Dynamic) {
-    base(); memory(i64_load, at(cpu.ipu.target)); if(wide < 0) wide = local(I64);
-    tee(wide); op(i64_extend32_s); get(wide); op(i64_ne); exitIf(Taken);
-    get(wide); op(i32_wrap); return away(Taken, 0);
-  }
+// On to a place of this window. If that is a part of this function, it goes on right away as long as there is time.
+auto Writer::within(u32 target, u32 kind) -> void {
   u32 number = 0; for(auto entry : entries) { if(entry->index == target) break; number++; }
-  if(number == entries.size() || entries[number]->idle) {
-    if(number < entries.size()) return exit(Taken);  //a loop that only waits
-    i32((u32)window.vaddr + op_.target); return away(Taken, 0);
-  }
-  if(line < 0) line = local(I32);
-  u32 after = op_.before + op_.cost;
-  base(); memory(i32_load, at(cpu.ipu.budget)); tee(line); i32(after); op(i32_gt_s);
+  if(number == entries.size()) { i32((u32)window.vaddr + target * 4); return away(kind); }
+  if(entries[number]->idle) return exit(kind);  //a loop that only waits
+  auto& o = window.ops[n]; s32 after = o.before + o.cost;
+  base(); memory(i32_load, at(cpu.ipu.budget)); tee(need(line, I32)); i32(after); op(i32_gt_s);
   mostly(if_); op(Void); depth++;
-  base(); get(line); i32(after - window.ops[target].before); op(i32_sub); memory(i32_store, at(cpu.ipu.budget));
-  i32(number); set(1); top();
+  base(); get(line); i32(after - (s32)window.ops[target].before); op(i32_sub); memory(i32_store, at(cpu.ipu.budget));
+  i32(number); set(Entry); top();
   op(end_); depth--;
-  exit(Taken);
+  exit(kind);
 }
 
-// Straight on to another function, if there is time and it is known where that is.
+// The branch before is taken.
+auto Writer::jump() -> void {
+  auto& o = window.ops[n];
+  if(!(o.flags & Op::Dynamic)) return within(o.target >> 2, Taken);
+  base(); memory(i64_load, at(cpu.ipu.target)); tee(need(wide, I64)); op(i64_extend32_s); get(wide); op(i64_ne); exitIf(Taken);
+  get(wide); op(i32_wrap); away(Taken);
+}
+
+// Straight on to another function, if there is time and it is known where that is. Where functions can't jump to each
+// other, they call each other instead. They all come back at once when that has gone deep enough.
 auto Writer::onward() -> void {
-  using Jump = R::Jump; auto field = [&](u32 offset) { return fixedAt(cpu.recompiler.jumps[0]) + offset; };
-  if(line < 0) line = local(I32); if(address < 0) address = local(I64);
-  u32 cell = local(I32);
+  using Jump = R::Jump; bool jumps = cpu.recompiler.direct; u32 place = local(I32);
+  auto field = [&](u32 offset) { get(place); memory(i32_load, fixedAt(cpu.recompiler.jumps[0]) + offset); };
   base(); memory(i32_load, at(cpu.ipu.budget)); get(spent); op(i32_sub); tee(spent); i32(0); op(i32_gt_s);
+  if(!jumps) get(Depth), i32(cpu.recompiler.deep), op(i32_lt_u), op(i32_and);
   mostly(if_); op(Void);
-  get(where); i32(0x3ffc); op(i32_and); i32(3); op(i32_shl); tee(cell); memory(i32_load, field(offsetof(Jump, address))); get(where); op(i32_eq);
-  get(cell); memory(i32_load, field(offsetof(Jump, key))); i32(window.key); op(i32_eq); op(i32_and);
+  get(where); i32(0x3ffc); op(i32_and); i32(3); op(i32_shl); set(place);
+  field(offsetof(Jump, address)); get(where); op(i32_eq); field(offsetof(Jump, key)); i32(window.key); op(i32_eq); op(i32_and);
   mostly(if_); op(Void);
-  i32(0); get(cell); memory(i32_load, field(offsetof(Jump, window))); memory(i32_store, fixedAt(cpu.recompiler.active));
-  i32(0); get(cell); memory(i32_load, field(offsetof(Jump, section))); memory(i32_store, fixedAt(cpu.recompiler.activeSection));
-  base(); get(spent); get(cell); memory(i32_load, field(offsetof(Jump, before))); op(i32_add); memory(i32_store, at(cpu.ipu.budget));
-  base(); get(cell); memory(i32_load, field(offsetof(Jump, entry)));
-  get(cell); memory(i32_load, field(offsetof(Jump, function)));
-  if(cpu.recompiler.direct == 1) { op(return_call_indirect); leb(b, 0); leb(b, 0); }
-  else { op(0x11); leb(b, 0); leb(b, 0); op(return_); }
+  i32(0); field(offsetof(Jump, window)); memory(i32_store, fixedAt(cpu.recompiler.active));
+  i32(0); field(offsetof(Jump, section)); memory(i32_store, fixedAt(cpu.recompiler.activeSection));
+  base(); get(spent); field(offsetof(Jump, before)); op(i32_add); memory(i32_store, at(cpu.ipu.budget));
+  if(jumps) i32(0); else get(Depth), i32(1), op(i32_add);
+  field(offsetof(Jump, entry)); field(offsetof(Jump, function));
+  op(jumps ? return_call_indirect : call_indirect); leb(b, 0); leb(b, 0); if(!jumps) op(return_);
   op(end_); op(end_);
   get(how);
 }
@@ -1034,11 +1224,11 @@ auto Writer::segment(u32 from, u32 to) -> void {
     if(!info.branch() || i >> 26 == 0x11 && !(window.key & R::Float)) {
       instruction(i);
       if(++n < to) continue;
-      n--; reaches = has(to);
+      n--; noted(); reaches = has(to);
       if(!reaches) exit(to == end ? Next : Go);
       return;
     }
-    if(n + 1 == end) { assist(); return exit(Clock); }  //its delay slot is on the next page
+    if(n + 1 == end) { assist(); noting = {}; return exit(Clock); }  //its delay slot is on the next page
     u32 rs = i >> 21 & 31; bool always = info.unconditionalJump(), skips = info.likelyBranch();
     u64 back = window.vaddr + n * 4 + 8;
     if(always) {
@@ -1053,18 +1243,20 @@ auto Writer::segment(u32 from, u32 to) -> void {
       s32 known = condition(i);
       if(links && !first) { if(known < 0) set(taken); constant(31, back); if(known < 0) get(taken); }
       if(known >= 0) i32(known);
-      if(skips) { op(i32_eqz); op(if_); op(Void); i32((u32)window.vaddr + n * 4 + 8); away(Skip, 1); op(end_); always = true; }
+      if(skips) {
+        if(noting.any) set(taken), noted(), get(taken);
+        op(i32_eqz); op(if_); op(Void); depth++; within(n + 2, Skip); op(end_); depth--; always = true;
+      }
       else if(known == 1) { op(0x1a); always = true; }
       else set(taken);
     }
     n++; count++;
     branch = always ? Always : Maybe;
     if(ops[n].flags & Op::Guard) guard();
-    instruction(ops[n].instruction);
+    instruction(ops[n].instruction); noted();
     branch = Not;
-    u32 target = ops[n].target >> 2;
-    if(always) return jump(target);
-    get(taken); op(if_); op(Void); depth++; jump(target); op(end_); depth--;
+    if(always) return jump();
+    get(taken); op(if_); op(Void); depth++; jump(); op(end_); depth--;
     if(n + 1 == end) return exit(Next);
     if(!has(n + 1)) return exit(Go);
     base(); memory(i32_load, at(cpu.ipu.budget)); i32(ops[n].before + ops[n].cost); op(i32_le_s); exitIf(Next);
@@ -1080,7 +1272,7 @@ auto Writer::function() -> Code {
   op(block_); op(Void); op(block_); op(Void); op(loop_); op(Void); depth = 1;
   if(count > 1) {
     for(u32 k = 0; k < count; k++) op(block_), op(Void);
-    get(1); op(br_table); leb(b, count - 1); for(u32 k = 0; k < count; k++) leb(b, k);
+    get(Entry); op(br_table); leb(b, count - 1); for(u32 k = 0; k < count; k++) leb(b, k);
     depth += count;
   }
   for(auto part : parts) {
@@ -1089,11 +1281,15 @@ auto Writer::function() -> Code {
       number++; forget();
     } else if(!reaches) continue;  //nothing leads here any more
     reaches = false;
-    u32 next = part - &window.blocks[0] + 1;
-    segment(part->index, next < window.blocks.size() ? window.blocks[next].index : window.ops.size());
+    u32 next = part - &window.blocks[0] + 1, end = next < window.blocks.size() ? window.blocks[next].index : window.ops.size();
+    if(!full && window.key & R::Float) {
+      u32 calculations = 0; for(u32 k = part->index; k < end; k++) calculations += calculates(window.ops[k].instruction);
+      if(calculations) { u32 warmth = fixedAt(R::warmth(window)); i32(0); i32(0); memory(i32_load, warmth); i32(calculations); op(i32_add); memory(i32_store, warmth); light = true; }
+    }
+    segment(part->index, end);
   }
   op(end_); op(end_); i32(0); op(return_); op(end_);
-  if(how >= 0) onward(); else i32(0);
+  if(leads) onward(); else i32(0);
   op(end_);
   return assemble(locals, b, hints);
 }
@@ -1162,34 +1358,72 @@ static auto translateHelpers() -> const u32* {
 }
 auto translateHelper(u32 n) -> u32 { return n < Imports ? translateHelpers()[n] : 0; }
 
+//How much a window has calculated in the short form. The functions count that themselves. Where they do has to be the same
+//in the next session, so windows may share a number.
+static u32 warmths[4096];
+auto CPU::Recompiler::warmth(const Window& window) -> u32& {
+  u32 place = window.vaddr >> 2; return warmths[(place ^ place >> 12 ^ window.key * 77) & 4095];
+}
+
 auto CPU::Recompiler::translateWanted() -> void {
   waited = 0;
-  if(wanted.empty()) return;
-  std::vector<Code> made; std::vector<Window*> owners;
-  for(auto window : wanted) {
+  if(!wanted.empty()) translate(std::exchange(wanted, {}), !hot);
+}
+
+//Writes windows that turned out to be busy in the full form, the busiest first and a few at a time.
+auto CPU::Recompiler::translateBusy() -> void {
+  std::vector<Window*> busy;
+  for(auto window : lights) if(warmth(*window) >= hot && window->rounds < 4) busy.push_back(window);
+  if(busy.empty()) return;
+  std::ranges::sort(busy, [](auto a, auto b) { return warmth(*a) > warmth(*b); });
+  u32 count = 0, size = 0;
+  for(auto window : busy) { size += window->ops.size(); if(count && size > 1024) break; count++; }
+  busy.resize(count); translate(busy, true);
+}
+
+//Has the browser compile a function for each window. In the short form, that is what is wanted and not there yet. The full
+//form takes in all that is there, since parts that lead to each other are better off in one function.
+auto CPU::Recompiler::translate(const std::vector<Window*>& list, bool full) -> void {
+  std::vector<Code> made; std::vector<Window*> owners; std::vector<u32> old;
+  for(auto window : list) {
     window->queued = false;
-    Writer writer(*window);
+    //not while the browser still compiles one of them
+    bool whole = full && std::ranges::all_of(window->functions, [](auto& f) { return f.slot; });
+    if(whole) {
+      window->rounds++;
+      for(auto& function : window->functions) {
+        for(u32 part : function.parts) window->blocks[part].runs = 1;
+        for(u32 entry : function.entries) window->blocks[entry].entered = true, window->blocks[entry].function = 0;
+        codeBytes -= function.body.size(); old.push_back(function.slot);
+      }
+      for(auto& block : window->blocks) if(auto& jump = jumps[(window->vaddr >> 2) + block.index & 0xfff]; jump.window == window) jump.clear();
+      window->functions.clear();
+    }
+    Writer writer(*window, full);
     for(auto& block : window->blocks) if(!block.function && block.runs) writer.parts.push_back(&block);
     if(writer.parts.empty()) continue;
     made.push_back(writer.function()); owners.push_back(window);
     auto& function = window->functions.emplace_back();
     for(auto entry : writer.entries) function.entries.push_back(entry - &window->blocks[0]);
-    for(auto part : writer.parts) part->runs = 0, part->entered = false;
+    for(auto part : writer.parts) part->runs = 0, part->entered = false, function.parts.push_back(part - &window->blocks[0]);
+    if(whole && window->light) window->light = false, std::erase(lights, window);
+    if(writer.light) { warmth(*window) = 0; if(!window->light) window->light = true, lights.push_back(window); }
     translated[0] += writer.parts.size(); translated[1] += made.back().body.size(); translated[3] += writer.count;
     codeBytes += made.back().body.size();
   }
-  wanted.clear();
-  if(made.empty()) return;
-  auto module = makeModule(made);
-  std::vector<u32> slots(made.size());
-  for(auto& slot : slots) if(!spare.empty()) slot = spare.back(), spare.pop_back();
-  translate_install(module.data(), module.size(), slots.data(), slots.size(), translateHelpers(), Imports);
-  translated[2]++; unsaved = true;
-  for(u32 k = 0; k < owners.size(); k++) {
-    auto& window = *owners[k]; auto& function = window.functions.back();
-    function.body = std::move(made[k].body); function.hints = std::move(made[k].hints); function.slot = slots[k];
-    for(u32 e = 0; e < function.entries.size(); e++) { auto& block = window.blocks[function.entries[e]]; block.function = slots[k]; block.entry = e; }
+  if(!made.empty()) {
+    auto module = makeModule(made);
+    std::vector<u32> slots(made.size());
+    for(auto& slot : slots) if(!spare.empty()) slot = spare.back(), spare.pop_back();
+    translate_install(module.data(), module.size(), slots.data(), slots.size(), translateHelpers(), Imports);
+    translated[2]++; unsaved = true;
+    for(u32 k = 0; k < owners.size(); k++) {
+      auto& window = *owners[k]; auto& function = window.functions.back();
+      function.body = std::move(made[k].body); function.hints = std::move(made[k].hints); function.slot = slots[k];
+      for(u32 e = 0; e < function.entries.size(); e++) { auto& block = window.blocks[function.entries[e]]; block.function = slots[k]; block.entry = e; }
+    }
   }
+  if(!old.empty()) translate_drop(old.data(), old.size()), spare.insert(spare.end(), old.begin(), old.end());
 }
 
 // ---- keeping within limits ----
@@ -1199,6 +1433,7 @@ auto CPU::Recompiler::release(Window& window) -> void {
   for(auto& function : window.functions) { codeBytes -= function.body.size(); if(function.slot) slots.push_back(function.slot); }
   if(!slots.empty()) translate_drop(slots.data(), slots.size());
   spare.insert(spare.end(), slots.begin(), slots.end());
+  if(window.light) std::erase(lights, &window);
   opCount -= window.ops.size();
 }
 
@@ -1216,6 +1451,7 @@ auto CPU::Recompiler::detach() -> void {
 
 auto CPU::Recompiler::endField() -> void {
   translateWanted();
+  if(fields % 4 == 0) translateBusy();
   if(++fields < 600) return;
   fields = 0;
   if(codeBytes < codeLimit / 2 && opCount < opLimit / 2) return;
@@ -1248,7 +1484,7 @@ auto CPU::Recompiler::trim() -> void {
 
 //Functions hold addresses of the core as they are.
 static auto fixedPlace() -> u32 { return (u32)(uintptr_t)&cpu ^ (u32)(uintptr_t)&cpu.recompiler.jumps; }
-static constexpr u32 KeptCode = 0x32304350;  //"PC02", the number of windows and a checksum follow
+static constexpr u32 KeptCode = 0x34304350;  //"PC04", or "PC05" if functions may jump to each other; the number of windows and a checksum follow
 static auto sumOf(const u8* data, u32 size) -> u32 {
   u32 h = 2166136261; for(u32 n = 0; n + 4 <= size; n += 4) { u32 v; std::memcpy(&v, data + n, 4); h = (h ^ v) * 16777619; h ^= h >> 15; } return h;
 }
@@ -1262,13 +1498,13 @@ auto CPU::Recompiler::save(u32 limit) -> std::vector<u8> {
   std::vector<u8> out(12); u32 count = 0;
   auto put = [&](u32 v) { u8 b[4]; std::memcpy(b, &v, 4); out.insert(out.end(), b, b + 4); };
   for(auto window : all) {
-    u32 size = 32 + window->ops.size() * 4; for(auto& f : window->functions) size += 18 + f.entries.size() * 4 + f.body.size() + f.hints.size();
+    u32 size = 32 + window->ops.size() * 4; for(auto& f : window->functions) size += 22 + (f.entries.size() + f.parts.size()) * 4 + f.body.size() + f.hints.size();
     if(out.size() + size > limit) break;
-    put(window->vaddr); put(window->vaddr >> 32); put(window->address); put(window->key); put(window->age); put(window->ops.size()); put(window->functions.size());
+    put(window->vaddr); put(window->vaddr >> 32); put(window->address); put(window->key); put(window->age); put(window->ops.size()); put(window->functions.size()); put(window->light);
     for(auto& op : window->ops) put(op.instruction);
     for(auto& f : window->functions) {
-      put(f.entries.size()); put(f.body.size()); put(f.hints.size());
-      for(u32 entry : f.entries) put(entry);
+      put(f.entries.size()); put(f.parts.size()); put(f.body.size()); put(f.hints.size());
+      for(auto blocks : {&f.entries, &f.parts}) for(u32 block : *blocks) put(block);
       for(auto part : {&f.body, &f.hints}) out.insert(out.end(), part->begin(), part->end()), out.resize(out.size() + 3 & ~3);
     }
     count++;
@@ -1288,15 +1524,16 @@ auto CPU::Recompiler::load(const u8* data, u32 size) -> std::vector<u8> {
   u32 count = get(), sum = get();
   if(!whole || sum != (sumOf(data, end - data) ^ fixedPlace())) return {};
   for(; count && whole; count--) {
-    u64 vaddr = get(); vaddr |= (u64)get() << 32; u32 address = get(), key = get(), age = get(), length = get(), functions = get();
+    u64 vaddr = get(); vaddr |= (u64)get() << 32; u32 address = get(), key = get(), age = get(), length = get(), functions = get(), light = get();
     if(!whole || !length || length > SectionWords || address >= rdram.ram.size || functions > SectionWords || end - data < length * 4) break;
     std::vector<u32> words(length + 1); std::memcpy(words.data(), data, length * 4); data += length * 4;
     auto window = plan(vaddr, address, key, words.data());
     bool fits = window->ops.size() == length;
     for(u32 f = 0; f < functions && whole; f++) {
-      u32 entries = get(), bytes = get(), hints = get(); if(!whole || entries > SectionWords || (u64)entries * 4 + bytes + hints > end - data) { whole = false; break; }
+      u32 entries = get(), parts = get(), bytes = get(), hints = get();
+      if(!whole || entries > SectionWords || parts > SectionWords || (u64)(entries + parts) * 4 + bytes + hints > end - data) { whole = false; break; }
       Function function;
-      for(u32 e = 0; e < entries; e++) { function.entries.push_back(get()); if(function.entries.back() >= window->blocks.size()) fits = false; }
+      for(u32 k = 0; k < entries + parts; k++) { u32 block = get(); (k < entries ? function.entries : function.parts).push_back(block); if(block >= window->blocks.size()) fits = false; }
       function.body.assign(data, data + bytes); data += min<u32>(bytes + 3 & ~3, end - data);
       if(end - data < hints) { whole = false; break; }
       function.hints.assign(data, data + hints); data += min<u32>(hints + 3 & ~3, end - data);
@@ -1304,6 +1541,7 @@ auto CPU::Recompiler::load(const u8* data, u32 size) -> std::vector<u8> {
     }
     if(!whole || !fits) continue;
     window->age = age + 1;
+    if(light) window->light = true, lights.push_back(window.get());
     for(auto& f : window->functions) { arriving.push_back({window.get(), (u32)(&f - &window->functions[0])}); kept.push_back({f.body, f.hints}); codeBytes += f.body.size(); }
     opCount += length;
     windows[name(vaddr, address, key)].push_back(std::move(window));
@@ -1331,7 +1569,9 @@ auto CPU::Recompiler::ready(u32 number, u32 slot) -> bool {
 }
 
 // For tests: runs a piece of code from a random state, interpreted or translated, and returns a number made from all
-// that is there afterwards. Both must agree. The code starts at 0x80200000; pointers lead to data near 0x80300000.
+// that is there afterwards. Both must agree. The code starts at 0x80200000; pointers lead to data near 0x80300000. Half
+// of the pieces run block by block, all of it translated. The others run on by themselves, and what comes up a second time
+// is translated then.
 extern "C" __attribute__((used, visibility("default"))) u32 web_trial(const u32* code, u32 count, u32 seed, bool translate) {
   auto& recompiler = cpu.recompiler;
   auto random = [&]() -> u32 { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; };
@@ -1344,14 +1584,18 @@ extern "C" __attribute__((used, visibility("default"))) u32 web_trial(const u32*
     default: return (s32)(0x8030'0000 + (random() & 0x1ff8) + (random() % 4 ? 0 : (random() & 3) << 13) + (random() % 8 ? 0 : random() & 7));
     }
   };
+  u32 style = 0;  //of the numbers with a decimal point: 1 for ordinary 32-bit ones, 2 for ordinary 64-bit ones, else all kinds
   auto real = [&]() -> u64 {
+    f64 plain = (f64)(s32)(random() >> random() % 32) / (1 << random() % 8);
+    if(style == 1 && random() % 16) return std::bit_cast<u32>((f32)plain);
+    if(style == 2 && random() % 16) return std::bit_cast<u64>(random() % 4 ? plain / 3 : plain);
     static const u32 special[] = {0, 0x8000'0000, 0x3f80'0000, 0x7f80'0000, 0xff80'0000, 0x7fc0'0000, 0x7fa0'0000, 0x0000'0001, 0x0080'0000, 0x7f7f'ffff, 0x4f00'0000, 0xcf00'0000, 0x5a00'0000};
     switch(random() % 6) {
     case 0: return special[random() % 13];
     case 1: return (u64)special[random() % 13] << 32 | (random() & 1 ? random() : 0);
-    case 2: return std::bit_cast<u64>((f64)(s32)(random() >> random() % 32) / (1 << random() % 8));
+    case 2: return std::bit_cast<u64>(plain);
     case 3: return (u64)random() << 32 | random();
-    default: return std::bit_cast<u32>((f32)(s32)(random() >> random() % 32) / (1 << random() % 8));
+    default: return std::bit_cast<u32>((f32)plain);
     }
   };
   cpu.power(false); recompiler.forget(); queue.reset();
@@ -1360,9 +1604,11 @@ extern "C" __attribute__((used, visibility("default"))) u32 web_trial(const u32*
   cpu.scc.status.kernelExtendedAddressing = random() & 1; cpu.context.setMode();
   for(u32 n = 1; n < 32; n++) cpu.ipu.r[n].u64 = number();
   cpu.ipu.lo.u64 = number(); cpu.ipu.hi.u64 = number();
-  for(auto& r : cpu.fpu.r) r.u64 = real();
+  style = random() % 4; for(auto& r : cpu.fpu.r) r.u64 = real();
   cpu.fpu.csr.roundMode = random() % 8 ? 0 : random() & 3; cpu.fpu.csr.flushSubnormals = random() & 1;
   cpu.fpu.csr.enable.data = random() % 4 ? 0 : random() & 0x3d; cpu.fpu.csr.compare = random() & 1;
+  cpu.fpu.csr.flag.data = random() & 0x3d; if(random() % 4) cpu.fpu.csr.flag.setInexact(true);
+  cpu.fpu.csr.cause.setInexact(random() & 1);
   auto memory = (u32*)rdram.ram.data;
   for(u32 n = 0; n < 0x8400; n += 4) memory[0x30'0000 + n - 0x200 >> 2] = random();
   for(u32 n = 0; n < 1024; n++) memory[0x20'0000 + n * 4 >> 2] = n < count ? code[n] : 0;
@@ -1372,18 +1618,20 @@ extern "C" __attribute__((used, visibility("default"))) u32 web_trial(const u32*
   if(random() % 4 == 0) { u32 a = 0x8020'0000 + (random() % count * 4 & ~15); cpu.dcache.read<Word>((s32)a, a & 0x1fff'ffff); cpu.dcache.write<Word>((s32)a, a & 0x1fff'ffff, 0x2408'0000 | random() & 0xffff); }
   cpu.pipeline.setPc((s32)0x8020'0000);
   cpu.clock = 0; cpu.countClock = 0; cpu.jitClockTarget = 200 + random() % 3000;
-  recompiler.threshold = 0; recompiler.onward = false;
+  bool alone = random() & 1; u32 hot = random() & 1; std::swap(recompiler.hot, hot);
+  recompiler.threshold = alone && translate; recompiler.batch = 1; recompiler.onward = alone;
   for(u32 n = 0; n < 5000 && cpu.clock < cpu.jitClockTarget; n++) {
     u32 pc = cpu.ipu.pc; if(pc < 0x8020'0000 || pc >= 0x8020'0000 + count * 4) break;
     auto block = recompiler.block(cpu.ipu.pc, pc & 0x1fff'ffff);
     if(!block) break;
-    if(translate && !block->function) {
+    if(alone);
+    else if(translate && !block->function) {
       for(auto& part : block->window->blocks) part.runs = 1, part.entered = random() & 1;
       block->entered = true; if(!block->window->plain) { recompiler.wanted.push_back(block->window); recompiler.translateWanted(); }
     } else for(u32 n = 0; n < block->window->blocks.size() && !block->function; n++) random();
     recompiler.run(block);
   }
-  recompiler.onward = true;
+  recompiler.onward = true; recompiler.hot = hot;
   u64 h = 14695981039346656037ull;
   auto mix = [&](u64 v) { h = (h ^ v) * 1099511628211ull; h ^= h >> 29; };
   for(auto& r : cpu.ipu.r) mix(r.u64); mix(cpu.ipu.lo.u64); mix(cpu.ipu.hi.u64); mix(cpu.ipu.pc); mix(cpu.pipeline.nextpc); mix(cpu.pipeline.state);

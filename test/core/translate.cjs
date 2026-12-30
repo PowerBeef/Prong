@@ -1,8 +1,10 @@
 // The console's code runs in two ways: interpreted, or translated to WebAssembly. Which one it is may never show.
-// 1. Random pieces of code from random states run interpreted in one core and translated in another.
+// 1. Random pieces of code from random states run interpreted in one core and translated in another. In the second half,
+//    functions don't jump to each other but call each other, as on iPhones.
 // 2. The same with random programs for the RSP. There, every instruction is also compared with ares' own interpreter.
-// 3. Bumper Stars runs interpreted only, translated at the first run of everything, as usual, with next to no room for
-//    code, and with the code kept from a session before. The console has to be the same at every stop.
+// 3. Bumper Stars runs interpreted only, translated at the first run of everything, as usual, in the full form at once,
+//    with calls in place of jumps, with next to no room for code, and with the code kept from a session before. The
+//    console has to be the same at every stop.
 // translate.cjs [pieces] [seed] [programs for the RSP]
 const fs = require('fs');
 const path = require('path');
@@ -82,7 +84,7 @@ function branch(length, at) {
   if (kind == 10) return word(2 + below(2), 0, 0, 0x80000 + below(length));
   return below(2) ? word(0, register(), 0, 8) : word(0, register(), 0, register() * 2048 + 9);
 }
-function piece() {
+function mixture() {
   const length = 4 + below(40);
   const code = [];
   while (code.length < length) {
@@ -91,12 +93,66 @@ function piece() {
   }
   return [...code, 0x03e00008, 0]; // jr ra
 }
+// One calculation after the other, mostly with numbers of the same size.
+function calculation() {
+  const size = 16 + below(2);
+  const number = () => below(4) * 2 + (below(12) ? 0 : 1);
+  const one32 = one([0, 1, 2, 3, 0, 1, 2, 3, 4, 5, 6, 7, 0x20, 0x21, 0x24, 13, 0x32, 0x34, 0x3c, 0x3e]);
+  const format = below(16) ? size : one([16, 17]);
+  if (!below(6)) return word(17, 20, number(), number() * 2048 + number() * 64 + 0x20 + below(2));
+  if (!below(8)) return word(17, one([0, 4, 4]), register(), number() * 2048);
+  if (!below(12)) return word(one([0x31, 0x39, 0x35, 0x3d]), pointer(), number(), (below(16) * 8) & 0xffff);
+  if (!below(30)) return word(17, below(3) ? 6 : 2, 13, 31 * 2048); // the status: another way of rounding, or other exceptions
+  return word(17, format, number(), number() * 2048 + number() * 64 + one32);
+}
+function calculations() {
+  const length = 6 + below(24);
+  const code = [word(9, 0, 13, one([0, 1, 2, 3, 4, 4, 4, 0x7c, 0x84]))];
+  while (code.length < length) {
+    if (code.length && !below(6)) code.push(word(17, 8, below(4), (below(length) - code.length - 1) & 0xffff));
+    code.push(below(8) ? calculation() : instruction());
+  }
+  return [...code, word(2, 0, 0, 0x80000), 0]; // and again
+}
+// Routines that call the ones behind them.
+function routines() {
+  const count = 2 + below(4);
+  const starts = [];
+  const calls = [];
+  const code = [];
+  const body = () => {
+    for (let i = below(5); i > 0; i--) {
+      const next = below(3) ? word(9, register(), 1 + below(12), below(65536)) : calculation();
+      code.push(next);
+    }
+  };
+  for (let k = 0; k < count; k++) {
+    starts.push(code.length);
+    const keeps = 20 + k; // where the address to go back to is kept meanwhile
+    if (k) code.push(word(0, 31, 0, keeps * 2048 + 0x25));
+    for (let i = k + 1 < count ? 1 + below(3) : 0; i > 0; i--) {
+      body();
+      if (below(5)) code.push([code.length, k + 1 + below(count - k - 1)]);
+      else code.push(word(5, register(), 0, 3), 0, [code.length + 2, k + 1 + below(count - k - 1)]);
+      calls.push(code.length - 1);
+      code.push(below(2) ? 0 : word(9, register(), 1 + below(12), below(65536)));
+    }
+    body();
+    if (!k) code.push(word(2, 0, 0, 0x80000), 0);
+    else if (below(6)) code.push(word(0, keeps, 0, 31 * 2048 + 0x25), 0x03e00008, 0);
+    else code.push(word(0, keeps, 0, 8), 0);
+  }
+  for (const at of calls) code[at] = word(3, 0, 0, 0x80000 + starts[code[at][1]]);
+  return code;
+}
+const piece = () => [mixture, mixture, calculations, routines][below(4)]();
 
 async function random() {
-  const players = async () => {
+  const players = async direct => {
     const both = [];
     for (const translate of [0, 1]) {
       const core = await open();
+      if (!direct) core._web_direct(0);
       for (let i = 0; i < 30; i++) core._web_run(); // until the memory is set up
       const at = core._web_state_data(8192) >>> 0;
       both.push((code, from) => {
@@ -106,13 +162,14 @@ async function random() {
     }
     return both;
   };
-  let [a, b] = await players();
+  let [a, b] = await players(true);
   let differ = 0;
   for (let i = 0; i < pieces; i++) {
+    if (i == pieces >> 1) [a, b] = await players(false);
     const code = piece();
     const from = 1 + below(0x7ffffffe);
     if (a(code, from) == b(code, from)) continue;
-    [a, b] = await players();
+    [a, b] = await players(i < pieces >> 1);
     if (++differ <= 5) console.log('FAIL state', from, 'code', code.map(w => w.toString(16).padStart(8, '0')).join(' '));
   }
   console.log(pieces, 'random pieces of code,', differ, 'differ');
@@ -212,7 +269,8 @@ async function game() {
     'interpreted only': core => core._web_threshold(0),
     'translated at once': core => core._web_threshold(1),
     'as usual': () => {},
-    'without direct jumps': core => core._web_direct(0),
+    'in the full form at once': core => core._web_hot(0),
+    'with calls instead of jumps': core => core._web_direct(0),
     'with next to no room': core => core._web_code_limit(20000, 2000),
     'with kept code': core => core.useCode(code),
   };

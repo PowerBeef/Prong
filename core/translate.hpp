@@ -4,6 +4,9 @@
 // processor works, or the end of the 4 KB page. A window can be entered at its start and at its entries: the targets of
 // its own branches and the places its calls come back to. The code from one entry to the next is a block. Blocks are
 // interpreted first. Those that run often become a function together; that never shows in what the console does.
+//
+// Functions have two forms. The short one calls the core for every calculation with decimals. A window that calculates
+// and turns out to run very often is written once more, in the full form, with the calculations in place.
 struct Recompiler {
   CPU& self;
   Recompiler(CPU& self) : self(self) {}
@@ -57,6 +60,7 @@ struct Recompiler {
   struct Function {
     u32 slot = 0;              //in the function table, 0 while the browser compiles it
     std::vector<u16> entries;  //the blocks it can be entered at
+    std::vector<u16> parts;    //all blocks in it
     std::vector<u8> body, hints;
   };
   struct Window {
@@ -70,6 +74,8 @@ struct Recompiler {
     std::vector<Function> functions;
     bool queued = false;
     bool plain = false;  //stays interpreted
+    bool light = false;  //some of its functions calculate in the short form
+    u32 rounds = 0;      //times it was written in the full one
     auto at(u32 n) -> Block* { auto& b = blocks[ops[n].block]; return b.index == n ? &b : nullptr; }
   };
   struct Section {
@@ -113,7 +119,7 @@ struct Recompiler {
   //Other code may be at an address that is looked up in the TLB.
   auto forgetPages() -> void {
     for(auto& page : pages) page.vaddr = 1;
-    for(auto jump : mapped) if(isMapped(jump->address)) jump->address = Nowhere;
+    for(auto jump : mapped) if(isMapped(jump->address)) jump->clear();
     mapped.clear();
   }
   static auto isMapped(u32 vaddr) -> bool { return vaddr >> 30 != 2; }
@@ -142,30 +148,40 @@ struct Recompiler {
   auto bring(u64 vaddr, u32 low) -> u32;
   auto shortly(u32 n, u64 vaddr) -> u32;
   auto quickFloat(u32 instruction) -> bool;
+  auto settleFloat() -> void;
+  auto lookFloat() -> void { auto& csr = self.fpu.csr; self.fpu.easy = !csr.roundMode && !csr.enable.inexact() && csr.flag.inexact(); }
   auto want(Window* window) -> void;
   auto translateWanted() -> void;
+  auto translate(const std::vector<Window*>& list, bool full) -> void;
+  auto translateBusy() -> void;
+  static auto warmth(const Window& window) -> u32&;
   static auto extraCost(u32 instruction) -> u32;
 
   bool enabled = false;
   bool callInstructionPrologue = false;
   bool leftEarly = false;
   bool onward = true;       //go from block to block without returning (off for tests)
-  u32 direct = 1;           //functions lead straight to each other, which not every browser can take
+  u32 direct = 1;           //functions jump to each other, which not every browser can take. If not, they call each other
+  u32 deep = 48;            //calls within calls then
   bool skipIdle = true;     //the outcome is the same without it (for tests)
   u32 threshold = 16;       //runs of a block before it is translated
   u32 batch = 16;           //windows translated together, since every module has a price of its own
   u32 patience = 4096;      //instructions of theirs that may be interpreted meanwhile
   u32 waited = 0;
+  u32 hot = 300000;         //calculations of a window in the short form until it is written in the full one. 0: at once
   u32 activeSection = Never;
   Window* active = nullptr;
   struct Quick { u64 vaddr = 1; u32 address = 0, key = 0; Block* block = nullptr; };
   std::array<Quick, 4096>& quick = *new std::array<Quick, 4096>;  //elsewhere, like all that is large: see cpu.cpp
   //Where functions find each other without coming back here. What is in this table can be entered as it is: whatever
   //takes that away, like a write to the code or a new entry in the TLB, removes it.
-  enum : u32 { Nowhere = 1 };
-  struct Jump { u32 address = Nowhere, key = 0, function = 0, entry = 0; Window* window = nullptr; u32 section = 0; s32 before = 0; u32 padding = 0; };
+  struct Jump {
+    u32 address, key, function, entry; Window* window; u32 section; s32 before; u32 padding = 0;
+    //a key that no code has, since a game could jump to any address, even a wrong one
+    auto clear() -> void { address = 1; key = Never; }
+  };
   struct alignas(4096) Jumps : std::array<Jump, 4096> {};
-  Jumps& jumps = *new Jumps;
+  Jumps& jumps = *new Jumps{};
   std::vector<Jump*> mapped;
   struct Page { u64 vaddr = 1; u32 address = 0; u8 space = 0; } pages[64];  //where mapped code is
   u64 keyInputs[3] = {};
@@ -173,7 +189,7 @@ struct Recompiler {
   std::vector<std::unique_ptr<Section>> sections;
   std::vector<u8> sectionDirty;
   std::unordered_map<u64, std::vector<std::unique_ptr<Window>>> windows;
-  std::vector<Window*> wanted;
+  std::vector<Window*> wanted, lights;  //to be translated, and those that have the short form
   //what all windows together take; beyond the limits, those that have not run for longest go
   u32 codeBytes = 0, codeLimit = 16_MiB, opCount = 0, opLimit = 1 << 20, period = 1, fields = 0;
   bool unsaved = false;

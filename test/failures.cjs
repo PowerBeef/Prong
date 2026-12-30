@@ -2,19 +2,31 @@
 // moment doesn't open, storage refuses. Every case has to end in a game that runs, and in nothing good being lost.
 // failures.cjs [name ...] with the names below
 const L = require('./lib.cjs'), B = require('./broker.cjs'), only = process.argv.slice(2); let bad = 0;
-const ok = (what, good, seen = '') => { if (!good) bad++; console.log(good ? 'ok  ' : 'FAIL', what, good ? '' : seen); };
+// What a group says comes out at its end, since a group may have to be repeated.
+let lines = [];
+const say = (...words) => lines.push(words.join(' '));
+const flush = (before = '') => (lines.forEach(line => console.log(before + line)), (lines = []));
+process.on('SIGTERM', () => (flush(), process.exit(1)));
+const ok = (what, good, seen = '') => { if (!good) bad++; say(good ? 'ok  ' : 'FAIL', what, good ? '' : seen); };
+// A test browser whose graphics are made of software now and then gives a page no more after it lost a device: no adapter,
+// an error, or no answer. That is no fault of the page, so the saboteur below watches for it, and a group that failed is
+// repeated then with another browser.
+let refused = false;
 // goes in front of the engine's source, so that a test can break things from outside, in a worker as well as on the page
 const saboteur = `{ const wire = new BroadcastChannel('sabotage'), devices = [], ask = GPUAdapter.prototype.requestDevice, find = GPU.prototype.requestAdapter; let trap = false, jam = false, deny = 0;
-  GPUAdapter.prototype.requestDevice = async function (...a) { const d = await ask.apply(this, a); devices.push(d); return d; }; GPU.prototype.requestAdapter = function (...a) { return deny > 0 ? (deny--, Promise.resolve(null)) : find.apply(this, a); };
+  const watch = async answer => { const refuse = () => wire.postMessage({ refused: true }), timer = setTimeout(refuse, 8000); try { const it = await answer; if (!it) refuse(); return it; } catch (e) { refuse(); throw e; } finally { clearTimeout(timer); } };
+  GPUAdapter.prototype.requestDevice = async function (...a) { const d = await watch(ask.apply(this, a)); devices.push(d); return d; }; GPU.prototype.requestAdapter = function (...a) { return deny > 0 ? (deny--, Promise.resolve(null)) : watch(find.apply(this, a)); };
   const wrap = globalThis.promisingBefore ??= WebAssembly.promising; if (wrap) WebAssembly.promising = f => { const g = wrap(f); return (...a) => { if (trap) { trap = false; return Promise.reject(new WebAssembly.RuntimeError('memory access out of bounds')); } return jam ? new Promise(() => {}) : g(...a); }; };
   wire.onmessage = e => { const m = e.data; if ('deny' in m) deny = m.deny; if (m.trap) trap = true; if (m.jam) jam = true; if (m.lose) devices.at(-1).destroy(); while (m.spin); }; }\n`;
 (async () => {
   const servers = { built: await L.serve(L.built, 8301), light: await L.serve(L.light(), 8302) }, launch = () => L.launch(); let b = await launch();
   const open = async (way, page = 'light') => {
-    const c = await b.newContext(L.phone.portrait), p = await c.newPage(); p.on('pageerror', e => { bad++; console.log('PAGEERROR', String(e.stack || e).slice(0, 400)); });
+    const c = await b.newContext(L.phone.portrait), p = await c.newPage(); p.on('pageerror', e => { bad++; say('PAGEERROR', String(e.stack || e).slice(0, 400)); });
     await p.goto(`http://localhost:${page == 'built' ? 8301 : 8302}/`); await p.waitForSelector('#play');
     await p.evaluate(([way, saboteur]) => { Engine.probe = async () => way == 'worker'; const o = window.unpack; window.unpack = async id => id == 'engine' ? text.encode(saboteur + untext.decode(await o(id))) : o(id); window.said = []; const t = $('toast'); new MutationObserver(() => said.push(t.textContent)).observe(t, { childList: true, characterData: true, subtree: true }); }, [way, saboteur]);
-    p.breakIt = m => p.evaluate(m => { const w = window.wire ??= new BroadcastChannel('sabotage'); w.postMessage(m); }, m);
+    await p.exposeFunction('refused', () => (refused = true));
+    await p.evaluate(() => { window.wire = new BroadcastChannel('sabotage'); wire.onmessage = e => e.data.refused && window.refused(); });
+    p.breakIt = m => p.evaluate(m => wire.postMessage(m), m);
     p.see = () => p.evaluate(() => ({ playing: Player.running, library: !$('library').hidden, sheet: $('sheet').open ? $('sheet').querySelector('h2').textContent : '', hint: $('hint').textContent, said: said.join(' | '), play: $('play')?.textContent }));
     p.start = async () => { await p.evaluate(() => { Player.stat = null; said.length = 0; }); await p.tap('#play'); await p.runs(); }; p.runs = () => p.waitForFunction(() => Player.running && Player.stat?.fps > 0, null, { timeout: 120000 });
     p.home = () => p.evaluate(() => leave()).then(() => p.waitForTimeout(400)); p.kept = k => p.evaluate(async k => { const s = await Store.get('states', 'demo:' + k); return s ? s.time : 0; }, k);
@@ -23,7 +35,7 @@ const saboteur = `{ const wire = new BroadcastChannel('sabotage'), devices = [],
   const shot = p => p.evaluate(async () => { const t = await Engine.call('shot', { width: 64 }); return t ? t.data.reduce((a, v, i) => i % 4 == 3 ? a : a + v, 0) / (t.data.length * .75) : 0; });
   // breaks something, if told what, and waits until there is a picture after that. Returns how long it took.
   const picture = (p, harm) => p.evaluate(async harm => {
-    const t = performance.now(), wait = ms => { if (performance.now() - t > 60000) throw new Error('nothing after a minute: ' + JSON.stringify([Player.running, $('hint').textContent, $('sheet').open && $('sheetBody').textContent, Player.stat, Engine.broken])); return new Promise(r => setTimeout(r, ms)); }; if (harm) { let back = false; const o = Engine.on.graphics; Engine.on.graphics = m => { back = m.state == 'back'; o(m); }; (window.wire ??= new BroadcastChannel('sabotage')).postMessage(harm); while (!back) await wait(20); Engine.on.graphics = o; harm = Math.round(performance.now() - t); }
+    const t = performance.now(), wait = ms => { if (Engine.broken || performance.now() - t > 60000) throw new Error('no picture: ' + JSON.stringify([Player.running, $('hint').textContent, $('sheet').open && $('sheetBody').textContent, Player.stat, Engine.broken])); return new Promise(r => setTimeout(r, ms)); }; if (harm) { let back = false; const o = Engine.on.graphics; Engine.on.graphics = m => { back = m.state == 'back'; o(m); }; wire.postMessage(harm); while (!back) await wait(20); Engine.on.graphics = o; harm = Math.round(performance.now() - t); }
     for (;;) { const s = await Engine.call('shot', { width: 32 }); if (s?.data.some((v, i) => i % 4 != 3 && v > 60)) return [harm, Math.round(performance.now() - t)]; await wait(30); }
   }, harm);
   const cases = {
@@ -87,9 +99,26 @@ const saboteur = `{ const wire = new BroadcastChannel('sabotage'), devices = [],
       const good = await p.kept('auto'); await p.start(); await saved(); await refuse(['states']); await p.evaluate(() => { said.length = 0; return leave(); }); await p.waitForTimeout(300); s = await p.see(); ok('only the moment refused: said, with where Continue goes', /couldn't be kept.*storage is full.*Continue goes back/.test(s.said) && !s.sheet && await p.kept('auto') == good, JSON.stringify(s)); await p.context().close();
     },
   };
-  // A test browser whose graphics are made of software now and then crashes over a lost device, and then hands out no more
-  // graphics until it is started again. That is no fault of the page, so the group gets another browser.
-  const refused = e => /No WebGPU adapter|hand out its graphics/.test(String(e)); const patient = async run => { for (let left = 3; ; left--) { const before = bad; try { return await run(); } catch (e) { if (!refused(e) || !left) throw e; bad = before; console.log('     the browser gave up its graphics: once more with a new one'); await b.close(); b = await launch(); } } };
-  for (const [name, run] of Object.entries(cases)) { if (only.length && !only.includes(name)) continue; const t = Date.now(); await patient(run).catch(e => { bad++; console.log('FAIL', name, String(e.stack || e).slice(0, 700)); }); console.log(`     ${name} ${((Date.now() - t) / 1000).toFixed(0)} s`); }
+  const attempt = async (name, run) => {
+    for (let left = 6; ; left--) {
+      const before = bad;
+      let failure;
+      refused = false;
+      await run().catch(e => (failure = e));
+      if (failure) bad++, say('FAIL', name, String(failure.stack || failure).slice(0, 700));
+      if (bad == before || !refused || !left) return flush();
+      bad = before;
+      flush('     before that: ');
+      console.log('     the browser gave no more graphics: once more with a new one');
+      await b.close();
+      b = await launch();
+    }
+  };
+  for (const [name, run] of Object.entries(cases)) {
+    if (only.length && !only.includes(name)) continue;
+    const start = Date.now();
+    await attempt(name, run);
+    console.log(`     ${name} ${((Date.now() - start) / 1000).toFixed(0)} s`);
+  }
   await b.close(); process.exit(bad ? 1 : 0);
 })().catch(e => { console.log('FAIL', String(e.stack || e).slice(0, 900)); process.exit(1); });

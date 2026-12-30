@@ -2,6 +2,11 @@
 
 A version is released by itself once its part below is written and it has passed the tests. See "Release it" in the [README](README.md).
 
+## 1.6.0
+
+- Games that calculate a lot with decimals are faster. On the test computer a picture takes a third less time in Bumper Stars. In most other games it is about the same as before. Not measured on phones yet.
+- On iPhones, less work to get from one piece of a game's code to the next.
+
 ## 1.5.0
 
 - Much less work for the processor, above all on Android phones. A picture takes 40 % fewer instructions there, counted over seven games on a make-believe phone. Not measured on a real one yet.
