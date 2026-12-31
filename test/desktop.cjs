@@ -113,6 +113,7 @@ async function test(name, b) {
     };
     return look().catch(() => '');
   });
+  await wait(3000);
   fs.writeFileSync(path.join(L.out, `desktop-${name}-library.png`), await b.picture());
   if (!graphics) {
     ok('a browser other than Safari has graphics', name == 'safari');
@@ -129,12 +130,17 @@ async function test(name, b) {
   await b.click('#play');
   if (!(await until('a game starts', () => Player.running && Player.stat?.fps > 0, 5))) return;
   console.log(`     a game runs ${((Date.now() - start) / 1000).toFixed(1)} s after the click`);
-  await wait(6000);
+  // Where software draws, the picture only gets into a screenshot while the game is not running.
+  const far = await until('the game gets past its first screen', () => Engine.call('report').then(r => r.fields > 300), 6);
+  await b.run(() => pause());
+  await wait(1000);
   const shown = await b.picture();
   fs.writeFileSync(path.join(L.out, `desktop-${name}-game.png`), shown);
   const seen = await b.run(colours, shown.toString('base64'));
   if (name == 'lab') console.log(`     ${seen} colours in the window, but the lab browser can't take a picture of a game`);
   else ok(`the picture gets as far as the window, with ${seen} colours`, seen > 50);
+  if (!far) return;
+  await b.run(() => run());
   await b.key('KeyX', true);
   await wait(100);
   const held = await b.run(() => Pads.words[0] >>> 0);
@@ -162,7 +168,7 @@ async function test(name, b) {
   // the one-minute check
   await b.run(() => reportSheet());
   await b.click('[data-do=check]');
-  if (!(await until('the one-minute check gets to its end', () => !!Report.check, 15))) return;
+  if (!(await until('the one-minute check gets to its end', () => !!Report.check, 12))) return;
   const [says, report, screen] = await b.run(async () => {
     const shot = await Engine.call('shot', { width: 640 });
     let sum = 2166136261;

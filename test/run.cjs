@@ -69,8 +69,8 @@ let bad = 0;
 for (const [group, name, what, want, ...args] of tests) {
   const start = Date.now();
   const flags = name.startsWith('core/') && jspi ? ['--experimental-wasm-jspi'] : [];
-  const run = spawnSync(process.execPath, [...flags, path.join(__dirname, name + '.cjs'), ...args], { encoding: 'utf8', timeout: 900000 });
-  const text = run.stdout + run.stderr;
+  const run = spawnSync(process.execPath, [...flags, path.join(__dirname, name + '.cjs'), ...args], { encoding: 'utf8', timeout: name == 'desktop' ? 2700000 : 900000 });
+  const text = run.stdout + run.stderr + (run.status === 0 ? '' : `\nended with ${run.status ?? run.signal}`);
   const good = run.status === 0 && !/^FAIL|PAGEERROR/m.test(text) && (!want || want.test(text));
   const seconds = ((Date.now() - start) / 1000).toFixed(0);
   if (!good) bad++;

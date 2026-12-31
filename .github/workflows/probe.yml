@@ -1,0 +1,25 @@
+name: Probe
+on: push
+permissions:
+  contents: read
+jobs:
+  arm:
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Try
+        shell: bash
+        run: |
+          try() { echo "=== $*"; timeout 300 node --experimental-wasm-jspi test/armprobe.cjs "$@" | tail -45; echo "ended with ${PIPESTATUS[0]}"; }
+          try
+          try disable-dawn-features=use_dxc
+          try enable-dawn-features=d3d_skip_shader_optimizations
+          try enable-dawn-features=disable_robustness
+          TRANSLATE=0 try
+          powershell -c "Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Application Error'} -MaxEvents 3 | Format-List Message" || true
