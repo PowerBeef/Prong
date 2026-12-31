@@ -113,6 +113,43 @@ jobs:
           key: phone-${{ hashFiles('test/phone/setup.sh') }}
       - run: npm test -- phone
 
+  # These computers have no graphics card. Windows draws with WARP, Microsoft's Direct3D in software, and the Mac has a
+  # virtual one behind Metal. So they show whether the pictures are right, not how fast they are.
+  desktop:
+    name: Desktop (${{ matrix.name }})
+    if: github.event_name != 'schedule'
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            on: windows-2025
+          - name: Windows on ARM
+            on: windows-11-arm
+          - name: Mac
+            on: macos-26
+    steps:
+      - run: git config --global core.autocrlf false # the files as they are, on Windows too
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@v6
+        with:
+          path: test/out/suites
+          key: drawings-${{ hashFiles('test/core/suites.cjs') }}
+      - run: npm test -- desktop
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Pictures, ${{ matrix.name }}
+          path: test/out/desktop-*.png
+          if-no-files-found: ignore
+
   release:
     name: Release
     needs: [core, suites, page, phone]
