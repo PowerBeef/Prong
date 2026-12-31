@@ -18,12 +18,15 @@ const Window = { width: 1440, height: 900 };
 const Minutes = 60000;
 const known = path.join(__dirname, 'core/screens.json');
 const Names = { chrome: 'Chrome', msedge: 'Edge', safari: 'Safari', lab: 'The lab browser' };
+const arm = process.platform == 'win32' && process.arch == 'arm64';
 let bad = 0;
 
 // ---- two ways to steer a browser, with the same handles ----
 
 async function playwright(name) {
   const args = ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'];
+  // Direct3D in software crashes on Windows on ARM as soon as something is drawn. Chrome's own software renderer doesn't.
+  if (arm) args.push('--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader');
   const browser = name == 'lab' ? await L.launch() : await chromium.launch({ headless: !process.env.HEADED, channel: name, args });
   const page = await (await browser.newContext({ viewport: Window })).newPage();
   const errors = [];
@@ -137,7 +140,7 @@ async function test(name, b) {
   const shown = await b.picture();
   fs.writeFileSync(path.join(L.out, `desktop-${name}-game.png`), shown);
   const seen = await b.run(colours, shown.toString('base64'));
-  if (name == 'lab') console.log(`     ${seen} colours in the window, but the lab browser can't take a picture of a game`);
+  if (name == 'lab' || arm) console.log(`     ${seen} colours in the window, but Chrome's software renderer can't take a picture of a game`);
   else ok(`the picture gets as far as the window, with ${seen} colours`, seen > 50);
   if (!far) return;
   await b.run(() => run());
@@ -199,6 +202,8 @@ async function colours(file) {
   return seen.size;
 }
 
+module.exports = { safari, wait, Port };
+if (require.main === module)
 (async () => {
   const mac = process.platform == 'darwin';
   const chosen = process.argv.slice(2).filter(a => !a.startsWith('--'));

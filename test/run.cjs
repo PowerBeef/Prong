@@ -59,6 +59,8 @@ const tests = [...core.map(t => ['core', ...t]), ...page.map(t => ['page', ...t]
     ? wanted.includes(group)
     : !wanted.length || (wanted.includes(group) && name != 'core/suites') || wanted.includes(name) || wanted.includes(name.replace('core/', ''))
 );
+// GitHub's Windows on ARM only has Direct3D in software, which crashes there as soon as something is drawn (0xC0000409).
+if (process.platform == 'win32' && process.arch == 'arm64') tests.splice(0, tests.length, ...tests.filter(([, name]) => !/^core\/(check|picture|lost|suites)$/.test(name)));
 if (!tests.length) {
   console.log('No such test. There are:', [...new Set([...core, ...page, ...suites, ...phone, ['desktop']].map(t => t[0]))].join(' '));
   process.exit(1);

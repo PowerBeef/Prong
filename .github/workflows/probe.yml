@@ -3,26 +3,18 @@ on: push
 permissions:
   contents: read
 jobs:
-  arm:
-    runs-on: windows-11-arm
-    timeout-minutes: 30
+  safari:
+    runs-on: macos-26
+    timeout-minutes: 20
     steps:
-      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
       - run: npm ci
-      - name: Try
-        shell: bash
-        run: |
-          set +e +o pipefail
-          try() { echo "=== $*"; timeout 300 node --experimental-wasm-jspi test/armprobe.cjs "$@" | tail -4; echo "ended with ${PIPESTATUS[0]}"; }
-          try no:ubershader no:tile_binning_combined no:span_setup no:tmem_update no:vi_filter
-          try no:ubershader
-          try no:tile_binning_combined
-          try no:span_setup
-          try no:tmem_update
-          try no:vi_filter
-          try no:ubershader no:tile_binning_combined no:span_setup no:tmem_update
-          try adapter=swiftshader backend=vulkan
+      - run: node test/safariprobe.cjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: safari
+          path: test/out/safari-*.png
