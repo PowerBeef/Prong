@@ -147,6 +147,12 @@ jobs:
           name: Pictures, ${{ matrix.name }}
           path: test/out/desktop-*.png
           if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.name == 'Mac'
+        with:
+          name: Crashes, Mac
+          path: ~/Library/Logs/DiagnosticReports/*.ips
+          if-no-files-found: ignore
 
   release:
     name: Release
