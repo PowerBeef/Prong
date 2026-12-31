@@ -2,11 +2,12 @@
 const fs = require('fs'), path = require('path'), { N64GPU, startCore } = require('../core/gpu.js'), { Check } = require('../app/hand.js');
 let armLast = 0; const say = (...a) => fs.writeSync(1, a.join(' ') + '\n');
 (async () => {
-  const flags = process.argv.slice(2);
+  const flags = process.argv.slice(2).filter(a => !a.startsWith('no:')), off = process.argv.slice(2).filter(a => a.startsWith('no:')).map(a => a.slice(3));
   const { create, globals } = await import('webgpu'); Object.assign(globalThis, globals);
   const gpuApi = create(flags); say('flags', flags.join(' '));
   const a = await gpuApi.requestAdapter(); say('adapter', a && [a.info.vendor, a.info.architecture, a.info.description].join(' '));
   const shaders = JSON.parse(fs.readFileSync(path.join(__dirname, '../core/rdp/out/shaders.json')));
+  for (const k of off) shaders[k] = '@compute @workgroup_size(8,8) fn main() {}'; say('left out', off.join(' '));
   const d = await a.requestDevice(); d.lost.then(i => say('LOST', i.reason, i.message)); d.addEventListener('uncapturederror', e => say('ERROR', e.error.message));
   for (const [k, code] of Object.entries(shaders)) {
     if (!/@compute/.test(code)) continue;

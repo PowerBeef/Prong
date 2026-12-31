@@ -18,9 +18,11 @@ jobs:
         run: |
           set +e +o pipefail
           try() { echo "=== $*"; timeout 300 node --experimental-wasm-jspi test/armprobe.cjs "$@" | tail -4; echo "ended with ${PIPESTATUS[0]}"; }
-          try
-          try disable-dawn-features=use_dxc
-          try enable-dawn-features=d3d_skip_shader_optimizations
-          try enable-dawn-features=disable_robustness
-          TRANSLATE=0 try
-          powershell -c "Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Application Error'} -MaxEvents 3 | Format-List Message" || true
+          try no:ubershader no:tile_binning_combined no:span_setup no:tmem_update no:vi_filter
+          try no:ubershader
+          try no:tile_binning_combined
+          try no:span_setup
+          try no:tmem_update
+          try no:vi_filter
+          try no:ubershader no:tile_binning_combined no:span_setup no:tmem_update
+          try adapter=swiftshader backend=vulkan
