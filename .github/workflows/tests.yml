@@ -1,5 +1,5 @@
-# Every push: the page belongs to its sources, the core and the page pass their tests on a software graphics card, and a
-# picture doesn't cost an Android phone more than before.
+# Every push: the page belongs to its sources, the core and the page pass their tests on a software graphics card, Windows
+# and Mac show the same pictures in Chrome and Edge, and a picture doesn't cost an Android phone more than before.
 # On main, a version that is not out yet is then released, with the page as a file to download.
 # Every night: the core is built from source and has to come out as the one in the repository, byte for byte.
 # Only the built-in game and free test programs are used, never a commercial game.
@@ -113,9 +113,44 @@ jobs:
           key: phone-${{ hashFiles('test/phone/setup.sh') }}
       - run: npm test -- phone
 
+  # These computers have no graphics card. Windows draws with WARP, Microsoft's Direct3D in software, and the Mac has a
+  # virtual one behind Metal. So they show whether the pictures are right, not how fast they are.
+  desktop:
+    name: Desktop (${{ matrix.name }})
+    if: github.event_name != 'schedule'
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            on: windows-2025
+          - name: Mac
+            on: macos-26
+    steps:
+      - run: git config --global core.autocrlf false # the files as they are, on Windows too
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@v6
+        with:
+          path: test/out/suites
+          key: drawings-${{ hashFiles('test/core/suites.cjs') }}
+      - run: npm test -- desktop
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Pictures, ${{ matrix.name }}
+          path: test/out/desktop-*.png
+          if-no-files-found: ignore
+
   release:
     name: Release
-    needs: [core, suites, page, phone]
+    needs: [core, suites, page, phone, desktop]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 10

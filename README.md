@@ -74,11 +74,12 @@ The first run fetches ares at the commit in `core/ares.commit` and applies `core
 
 ```sh
 npx playwright install chromium
-npm test                    # everything but the last, about 25 minutes on a slow computer
+npm test                    # everything but the last two, about 25 minutes on a slow computer
 npm test -- core            # what needs no browser
 npm test -- sheets lag      # only these
 npm test -- suites          # test programs by others. The first time, this builds one of them, which needs Rust
 npm test -- phone           # the work on an Android phone, on Linux only
+npm test -- desktop         # what draws, and the page in Chrome and Edge as installed, on Windows or a Mac
 ```
 
 GitHub runs all of them with every push. Every night it also builds the core from source and compares it with `core/out`, byte for byte.
@@ -86,7 +87,7 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 | Test | What it looks after |
 |---|---|
 | `lint`, `packed` | Unused and undefined names. `dist/` and `docs/` belong to their sources, and `CHANGELOG.md` knows the version |
-| `core/check` | The one-minute check: the console's memory at six points, and the work a field takes. It fails when a count grows by more than 5 % |
+| `core/check` | The one-minute check: the console's memory and the screen at six points, and the work a field takes. It fails when a count grows by more than 5 % |
 | `pace` | The right number of the console's fields at every refresh of the display, and making up for delays |
 | `core/programs` | 170 processor programs by PeterLemon, by the PASS and FAIL on their screens. `programs.json` lists what doesn't pass yet |
 | `core/suites` | [nemu64-test](https://github.com/thelemmy/nemu64-test), [Snapper64](https://github.com/HailToDodongo/snapper64), [Dillon's n64-tests](https://github.com/Dillonb/n64-tests) and [n64_controller_test](https://github.com/Ryzee119/n64_controller_test). They are fetched or built the first time. `suites.json` lists what doesn't pass yet |
@@ -99,9 +100,10 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 | `code` | Translated code and the list of drawing programs, kept from one session to the next; code of another build or damaged code |
 | `lag`, `life`, `relay` | Online play, also over a bad connection |
 | `phone` | What a picture costs an Android phone: the ARM instructions of Bumper Stars, counted on a make-believe phone that `test/phone/setup.sh` makes the first time. It fails when they grow by more than 3 % |
+| `desktop` | On Windows and a Mac: `core/check`, `core/picture`, `core/lost` and Snapper64 through Direct3D and Metal, and the finished page in the Chrome and Edge that are installed there. Every picture has to be the same as on Linux, dot by dot. Safari draws nothing on GitHub's Mac, so only its scripts are tested |
 | `site` | The website, with its offline copy, at its real address. Needs `openssl` |
 
-After a change that is meant to change them, `core/check`, `core/programs`, `core/suites` and `phone` write new values with `--write`. Set `CHROME` to use another browser. On a computer without a graphics card, `VK_DRIVER_FILES` can point to a software Vulkan driver, and `test/software-gpu.sh` makes a browser that uses it.
+After a change that is meant to change them, `core/check`, `core/programs`, `core/suites`, `desktop` and `phone` write new values with `--write`. Set `CHROME` to use another browser. On a computer without a graphics card, `VK_DRIVER_FILES` can point to a software Vulkan driver, and `test/software-gpu.sh` makes a browser that uses it.
 
 The core tests need Node 24 with `--experimental-wasm-jspi` for the way that phones with a recent browser take; `npm test` sees to that.
 

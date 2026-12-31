@@ -1,8 +1,9 @@
 // Runs the tests, one after the other.
-// node test/run.cjs               all of them but the last
+// node test/run.cjs               all of them but the last two
 // node test/run.cjs core          those without a browser; "page" for those with one
 // node test/run.cjs suites        test programs that others wrote
 // node test/run.cjs phone         the work on an Android phone. Needs Linux, see phone/setup.sh
+// node test/run.cjs desktop       what draws, and the page in Chrome and Edge, and Safari on a Mac. Needs those installed
 // node test/run.cjs plan touch    only these
 const { spawnSync } = require('child_process');
 const fs = require('fs');
@@ -43,14 +44,23 @@ const page = [
 ];
 
 const suites = [['core/suites', 'nemu64-test, Snapper64 and others', /pass/]];
+const desktop = [
+  ['core/check', 'the one-minute check, and what the screen shows', /the screen the same at 6 of 6/],
+  ['core/picture', 'pictures for the screen, and drawing programs from before'],
+  ['core/lost', 'the graphics device taken away', /Consoles stay equal/, demo],
+  ['core/suites', 'Snapper64: 6632 drawings', /pass/, 'snapper'],
+  ['desktop', 'the page in the browsers of this computer'],
+];
 const phone = [['phone', 'what a picture costs an Android phone', /^ok/m]];
 
 const wanted = process.argv.slice(2);
-const tests = [...core.map(t => ['core', ...t]), ...page.map(t => ['page', ...t]), ...suites.map(t => ['core', ...t]), ...phone.map(t => ['phone', ...t])].filter(
-  ([group, name]) => (!wanted.length && group != 'phone') || (wanted.includes(group) && name != 'core/suites') || wanted.includes(name) || wanted.includes(name.replace('core/', ''))
+const tests = [...core.map(t => ['core', ...t]), ...page.map(t => ['page', ...t]), ...suites.map(t => ['core', ...t]), ...phone.map(t => ['phone', ...t]), ...desktop.map(t => ['desktop', ...t])].filter(([group, name]) =>
+  group == 'phone' || group == 'desktop'
+    ? wanted.includes(group)
+    : !wanted.length || (wanted.includes(group) && name != 'core/suites') || wanted.includes(name) || wanted.includes(name.replace('core/', ''))
 );
 if (!tests.length) {
-  console.log('No such test. There are:', [...new Set([...core, ...page, ...suites, ...phone].map(t => t[0]))].join(' '));
+  console.log('No such test. There are:', [...new Set([...core, ...page, ...suites, ...phone, ['desktop']].map(t => t[0]))].join(' '));
   process.exit(1);
 }
 const jspi = spawnSync(process.execPath, ['--experimental-wasm-jspi', '-e', 'process.exit(WebAssembly.Suspending ? 0 : 1)']).status === 0;
@@ -58,16 +68,17 @@ const table = ['| | Test | Seconds |', '|---|---|---|'];
 let bad = 0;
 for (const [group, name, what, want, ...args] of tests) {
   const start = Date.now();
-  const flags = group == 'core' && jspi ? ['--experimental-wasm-jspi'] : [];
-  const run = spawnSync(process.execPath, [...flags, path.join(__dirname, name + '.cjs'), ...args], { encoding: 'utf8', timeout: 900000 });
-  const text = run.stdout + run.stderr;
+  const flags = name.startsWith('core/') && jspi ? ['--experimental-wasm-jspi'] : [];
+  const run = spawnSync(process.execPath, [...flags, path.join(__dirname, name + '.cjs'), ...args], { encoding: 'utf8', timeout: name == 'desktop' ? 2700000 : 900000 });
+  const text = run.stdout + run.stderr + (run.status === 0 ? '' : `\nended with ${run.status ?? run.signal}`);
   const good = run.status === 0 && !/^FAIL|PAGEERROR/m.test(text) && (!want || want.test(text));
   const seconds = ((Date.now() - start) / 1000).toFixed(0);
   if (!good) bad++;
   console.log(good ? 'ok  ' : 'FAIL', what, seconds + ' s');
   if (!good && process.env.GITHUB_ACTIONS) console.log(`::error title=${name}::${what}: ${(text.match(/^(FAIL|PAGEERROR).*/m) || [''])[0].slice(0, 300)}`);
   if (!good) console.log(text.split('\n').filter(l => !/ warning |^Warning/.test(l)).slice(-40).join('\n'));
-  else if (name == 'core/check') console.log(text.split('\n').filter(l => /per field|takes/.test(l)).join('\n'));
+  else if (name == 'core/check') console.log(text.split('\n').filter(l => /per field|takes|drawn by/.test(l)).join('\n'));
+  else if (name == 'desktop') console.log(text);
   else if (name == 'core/suites') console.log(text.split('\n').filter(l => /pass|left out|better/.test(l)).join('\n'));
   else if (name == 'phone') console.log(text.split('\n').filter(l => /per field|meant to be/.test(l)).join('\n'));
   table.push(`| ${good ? '✅' : '❌'} | ${what} | ${seconds} |`);
