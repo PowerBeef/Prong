@@ -3,10 +3,11 @@
 //   tall  - upright phones: picture on top, controls stacked on a deck below it
 //   wide  - unfolded foldables and small tablets: the same deck with the groups side by side
 //   sides - on its side: controls beside the picture, off it wherever the screen is wide enough
+//   none  - a controller or a keyboard is in use: only the picture, and on a computer (full) a button for full screen
 const DeckTall = 326,
   DeckWide = 188,
   MaxUnit = 1.34;
-function planLayout({ w, h, inset = {}, cut = 'none', ratio = 4 / 3, pads = true, size = 1, custom = {} }) {
+function planLayout({ w, h, inset = {}, cut = 'none', ratio = 4 / 3, pads = true, size = 1, custom = {}, full = false }) {
   const { top = 0, right = 0, bottom = 0, left = 0 } = inset,
     s = {};
   let mode,
@@ -29,14 +30,17 @@ function planLayout({ w, h, inset = {}, cut = 'none', ratio = 4 / 3, pads = true
     u = 1.1;
     mode = 'none';
     if (upright && h - y - ph > 76) {
-      put('menu', w / 2 - 32, y + ph + 40, 52, 40);
-      put('fast', w / 2 + 32, y + ph + 40, 52, 40);
+      const apart = full ? 64 : 32;
+      put('menu', w / 2 - apart, y + ph + 40, 52, 40);
+      put('fast', w / 2 + (full ? 0 : 32), y + ph + 40, 52, 40);
+      if (full) put('full', w / 2 + 64, y + ph + 40, 52, 40);
     } else {
       const at = Math.max(12, left + 6, x / 2 - 24),
         to = Math.max(12, right + 6, x / 2 - 24);
       over = x < 68;
       put('menu', at + 24, Math.max(14, top + 6) + 20, 48, 40);
       put('fast', w - to - 24, Math.max(14, top + 6) + 20, 48, 40);
+      if (full) put('full', over ? w - to - 80 : w - to - 24, Math.max(14, top + 6) + (over ? 20 : 68), 48, 40);
     }
     return { mode, u, over, picture, deck, spots: s, base: s };
   }

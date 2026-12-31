@@ -125,7 +125,7 @@ const Sound = {
     Engine.call('sound', { port: pipe.port2 }, [pipe.port2]).catch(() => {});
   },
   volume() {
-    const v = settings.volume ** 2;
+    const v = this.muted ? 0 : settings.volume ** 2;
     this.node?.port.postMessage({ volume: v });
     if (this.queue) this.queue.volume = v;
   },
@@ -140,10 +140,12 @@ const Sound = {
     if (this.way == 'worklet' && !this.heard && sent > 96000) this.swap();
   },
   stuck: 0,
+  muted: false,
   status() {
     const c = this.context;
     if (!c || !this.way) return 'Starts with the first game.';
     if (c.state != 'running') return 'Waiting for a tap on the game.';
+    if (this.muted) return `Turned off with ${Keys.label(Keys.at('do mute'))}.`;
     if (settings.volume == 0) return 'The volume is at zero.';
     return isPhone ? 'Playing. If you hear nothing, turn up the phone with its volume buttons.' : 'Playing.';
   },

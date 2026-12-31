@@ -51,9 +51,55 @@ function stickBits(x, y) {
   return ((Math.round(v) * Math.sign(y)) & 255) | (((Math.round(u) * Math.sign(x)) & 255) << 8);
 }
 
+// Controllers made like the console's own. Browsers don't know their layout and pass on bare numbers. These are from the
+// public SDL_GameControllerDB (zlib licence, https://github.com/mdqinc/SDL_GameControllerDB), by vendor and product.
+// First the buttons A, B, Z, Start, L and R. Then C up, down, left and right, or the two axes of a stick that they move.
+// Last the D-pad's four buttons, unless it is a hat. Nintendo's own has other numbers on Linux, from its driver there,
+// hid-nintendo.c, which also says which C button is which.
+const N64Pads = {
+  '057e 2019': '1 0 6 9 4 5 / 2 7 3 8', // Nintendo's, for the Switch
+  '057e 2019 linux': '0 1 8 11 6 7 / 10 3 4 2',
+  '2dc8 3019': '0 1 8 11 6 7 / 2 5', // 8BitDo 64
+  '2dc8 2869': '0 1 8 11 6 7 / 2 5', // 8BitDo's kit for the console's own controller, and its other versions
+  '2dc8 9002': '0 1 10 11 6 7 / 8 3 4 9',
+  '2dc8 3830': '0 1 10 11 6 7 / 8 3 4 9',
+  '2e24 200b': '1 0 14 9 4 5 / 12 13 8 11', // Hyperkin Admiral
+  '2e24 0bff': '1 2 6 9 4 5 / 2 5', // Hyperkin's adapter
+  '0079 954e': '1 2 4 9 7 5 / 5 2 / 12 14 15 13', // the same, another version
+  '2f24 00f4': '1 2 6 9 4 5 / 2 5', // Mayflash's adapters
+  '2f24 00f5': '2 1 6 9 4 5 / 2 5',
+  '0079 1879': '1 2 9 8 6 7 / 5 2',
+  '289b 003c': '0 1 2 3 4 5 / 6 7 8 9 / 10 11 12 13', // Raphnet's adapters
+  '289b 0061': '0 1 2 3 4 5 / 6 7 8 9 / 10 11 12 13',
+  '289b 0063': '0 1 2 3 4 5 / 6 7 8 9 / 10 11 12 13',
+  '289b 0064': '0 1 2 3 4 5 / 6 7 8 9 / 10 11 12 13',
+  '06f7 0001': '0 3 9 8 6 7 / 5 1 4 2 / 10 11 12 13', // Adaptoid
+};
+const onLinux = /Linux|CrOS/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent),
+  numbered = /Chrome\//.test(navigator.userAgent) && !onLinux; // gives every axis its number from the USB standard. Others just count them
+const layouts = {};
+function n64Layout(pad) {
+  if (pad.mapping == 'standard' || pad.id in layouts) return layouts[pad.id];
+  const [, vendor, product] = /Vendor: (\w{4}) Product: (\w{4})/i.exec(pad.id) || /^([0-9a-f]{1,4})-([0-9a-f]{1,4})-/i.exec(pad.id) || [],
+    id = `${vendor?.padStart(4, '0')} ${product?.padStart(4, '0')}`.toLowerCase(),
+    line = (onLinux && N64Pads[id + ' linux']) || N64Pads[id];
+  if (!line) return (layouts[pad.id] = undefined);
+  const [buttons, c, cross = []] = line.split(' / ').map(part => part.split(' ')),
+    map = { own: true, x: ['a0'], y: ['a1'], up: ['hu'], down: ['hd'], left: ['hl'], right: ['hr'] };
+  ['a', 'b', 'z', 'start', 'l', 'r'].forEach((name, i) => (map[name] = ['b' + buttons[i]]));
+  if (c.length == 4) ['cUp', 'cDown', 'cLeft', 'cRight'].forEach((name, i) => (map[name] = ['b' + c[i]]));
+  else {
+    const [x, y] = c.map(n => (numbered ? +n : n == 5 ? 3 : 2));
+    Object.assign(map, { cUp: [`a${y}-`], cDown: [`a${y}+`], cLeft: [`a${x}-`], cRight: [`a${x}+`] });
+  }
+  ['up', 'down', 'left', 'right'].forEach((name, i) => cross[i] && map[name].push('b' + cross[i]));
+  return (layouts[pad.id] = map);
+}
+
 const Pads = {
   touch: 0,
-  keys: 0,
+  keys: [0, 0], // the two halves of the keyboard, see keys.js
+  second: false, // whether the second one is in use
   ports: [],
   words: [0, 0, 0, 0],
   listeners: new Set(),
@@ -69,17 +115,46 @@ const Pads = {
     cLeft: ['b3', 'a2-'],
     cUp: ['a3-'],
     cRight: ['b7', 'a2+'],
-    up: ['b12'],
-    down: ['b13'],
-    left: ['b14'],
-    right: ['b15'],
+    up: ['b12', 'hu'],
+    down: ['b13', 'hd'],
+    left: ['b14', 'hl'],
+    right: ['b15', 'hr'],
     x: ['a0'],
     y: ['a1'],
   },
   mapFor(pad) {
-    return settings.pads[pad.id] || this.standard;
+    return settings.pads[pad.id] || n64Layout(pad) || this.standard;
+  },
+  nameOf(pad) {
+    // "Name (Vendor: 057e Product: 2019)", or "57e-2019-Name"
+    return (
+      pad.id
+        .replace(/^[0-9a-f]{1,4}-[0-9a-f]{1,4}-/i, '')
+        .replace(/\(.*/, '')
+        .trim() || 'Controller'
+    );
+  },
+  // Which way a D-pad points that arrives as one number: from -1, up, in seven steps round to 1. Anything else is its rest,
+  // also the 0 that a browser gives before it has heard from the controller. On Linux it is two numbers, the last ones.
+  hat(pad) {
+    if (pad.mapping == 'standard') return null;
+    if (onLinux) {
+      // with fewer than six numbers, the last two may just as well be a second stick
+      if (!n64Layout(pad) && pad.axes.length < 6) return null;
+      const [x, y] = pad.axes.slice(-2).map(Math.round);
+      return x || y ? { x, y } : null;
+    }
+    const step = ((pad.axes[9] ?? 9) + 1) * 3.5,
+      n = Math.round(step);
+    if (Math.abs(step - n) > 0.07 || n < 0 || n > 7) return null;
+    return { x: [0, 1, 1, 1, 0, -1, -1, -1][n], y: [-1, -1, 0, 1, 1, 1, 0, -1][n] };
   },
   read(pad, source) {
+    if (source[0] == 'h') {
+      const at = this.hat(pad),
+        [axis, way] = { hu: ['y', -1], hd: ['y', 1], hl: ['x', -1], hr: ['x', 1] }[source];
+      return at?.[axis] == way ? 1 : 0;
+    }
     const n = +source.slice(1).replace(/[+-]$/, '');
     if (source[0] == 'b') return pad.buttons[n]?.value || +(pad.buttons[n]?.pressed || 0);
     const v = pad.axes[n] || 0;
@@ -95,25 +170,38 @@ const Pads = {
         const r = this.read(pad, s);
         return Math.abs(r) > Math.abs(v) ? r : v;
       }, 0);
-    return (w | stickBits(axis('x'), -axis('y'))) >>> 0;
+    let x = axis('x'),
+      y = axis('y');
+    if (map.own) {
+      // Such a stick only gets to a part of the numbers, and how far depends on the controller: the farthest so far is all.
+      const far = (this.reach[pad.id] = Math.min(1, Math.max(this.reach[pad.id] || 0.6, Math.abs(x), Math.abs(y))));
+      x /= far;
+      y /= far;
+    }
+    return (w | stickBits(x, -y)) >>> 0;
+  },
+  reach: {},
+  // Someone has a hand on it. The other numbers of a controller that the browser doesn't know may rest anywhere.
+  inUse(pad) {
+    const sticks = pad.mapping == 'standard' ? pad.axes : pad.axes.slice(0, 2);
+    return pad.buttons.some(b => b.pressed) || sticks.some(a => Math.abs(a) > 0.6 && Math.abs(a) < 1.01) || !!this.hat(pad);
   },
   list() {
     return [...(navigator.getGamepads?.() || [])].filter(p => p && p.connected);
   },
-  // controllers take players in the order in which they are first used; touch and keys are player 1
+  // controllers take players in the order in which they are first used; touch and the keyboard's first half are player 1
   poll() {
     const list = this.list();
     this.ports = this.ports.filter(i => list.some(p => p.index == i));
     for (const p of list)
-      if (!this.ports.includes(p.index) && (p.buttons.some(b => b.pressed) || p.axes.some(a => Math.abs(a) > 0.6))) {
+      if (!this.ports.includes(p.index) && this.inUse(p)) {
         this.ports.push(p.index);
         this.changed?.();
       }
-    const words = [0, 0, 0, 0];
-    words[0] = (this.touch | this.keys) >>> 0;
+    const words = [(this.touch | this.keys[0]) >>> 0, this.keys[1], 0, 0];
     this.ports.slice(0, 4).forEach((index, n) => {
       const w = this.word(list.find(p => p.index == index));
-      words[n] = n ? w : (w & 0xffff ? (words[0] & 0xffff0000) | w : words[0] | w) >>> 0;
+      words[n] = (w & 0xffff ? (words[n] & 0xffff0000) | w : words[n] | w) >>> 0;
     });
     words.forEach((w, i) => {
       if (w != this.words[i]) {
@@ -134,35 +222,6 @@ const Pads = {
       else motor.reset?.();
     });
     if (!any && settings.haptics && navigator.vibrate) navigator.vibrate(bits & 1 ? 800 : 0);
-  },
-  keyMap: {
-    KeyX: 'a',
-    KeyC: 'b',
-    KeyZ: 'z',
-    Enter: 'start',
-    KeyA: 'l',
-    KeyS: 'r',
-    KeyI: 'cUp',
-    KeyK: 'cDown',
-    KeyJ: 'cLeft',
-    KeyL: 'cRight',
-    KeyT: 'up',
-    KeyG: 'down',
-    KeyF: 'left',
-    KeyH: 'right',
-  },
-  held: new Set(),
-  key(event, down) {
-    if (event.target.closest?.('input,textarea,select') || event.metaKey || event.ctrlKey) return false;
-    const c = event.code;
-    if (!this.keyMap[c] && !c.startsWith('Arrow')) return false;
-    down ? this.held.add(c) : this.held.delete(c);
-    let w = 0;
-    for (const k of this.held) if (this.keyMap[k]) w |= 1 << Bits[this.keyMap[k]];
-    this.keys =
-      (w | stickBits(this.held.has('ArrowRight') - this.held.has('ArrowLeft'), this.held.has('ArrowUp') - this.held.has('ArrowDown'))) >>>
-      0;
-    return true;
   },
 };
 

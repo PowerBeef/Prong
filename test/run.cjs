@@ -29,6 +29,7 @@ const core = [
 const page = [
   ['plan', 'layout on 73 screens', /^0 with remarks/m],
   ['touch', 'every control by touch'],
+  ['keys', 'a computer: keys, full screen, N64-style controllers'],
   ['sheets', 'menus, save states, controllers', /state restores true/],
   ['noblob', "a device that can't read temporary files"],
   ['leave', 'leaving a game keeps the moment', /Continue/],

@@ -105,6 +105,8 @@ button svg{width:24px;height:24px;display:block}
 
 #top button::before{content:none}#top button{position:absolute;box-shadow:none;min-height:0;padding:0;display:grid;place-items:center;border-radius:99px;background:#26292c;color:#c3cace}#top button::after{content:"";position:absolute;inset:-7px -4px}#top button svg{width:20px;height:20px}#top button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
 .deck #top button{border-radius:12px;background:color-mix(in srgb,var(--floor) 78%,transparent);color:#fff}.deck #top button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
+/* on a computer: out of the way while nobody moves the mouse */
+#player.pad #top button{transition:opacity .3s}#player.pad.idle{cursor:none}#player.pad.idle #top button{opacity:0}
 .over #top button{opacity:var(--fade,.75);background:rgb(20 22 24/.62);color:#fff}
 #link{position:absolute;translate:-50% 0;font-size:12px;font-weight:600;white-space:nowrap;text-shadow:0 1px 2px #000;pointer-events:none}#link:empty{display:none}
 #edit{position:absolute;left:50%;top:calc(var(--safe-t) + 12px);translate:-50% 0;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;width:min(94vw,560px)}#edit p{width:100%;text-align:center;font-weight:500;text-shadow:0 1px 3px #000}#edit button{min-height:44px;padding:0 16px}
@@ -113,13 +115,19 @@ button svg{width:24px;height:24px;display:block}
 dialog{border:0;padding:0;color:var(--ink);background:var(--sheet);-webkit-backdrop-filter:blur(38px) saturate(1.9);backdrop-filter:blur(38px) saturate(1.9);width:min(560px,calc(100% - 16px));max-width:none;margin:auto auto 8px;border-radius:40px;max-height:min(88%,760px);overflow:hidden;box-shadow:0 20px 60px rgb(0 0 0/.5)}
 dialog::before{z-index:2}
 dialog[open]{display:flex;flex-direction:column;animation:rise .42s cubic-bezier(.2,1.25,.35,1)}@keyframes rise{from{transform:translateY(70px) scale(.96);opacity:0}}
-dialog::backdrop{background:rgb(6 7 12/.42)}dialog h2:focus{outline:none}
+dialog::backdrop{background:rgb(6 7 12/.42)}dialog h2:focus,dialog:focus{outline:none}
 @media (min-width:640px) and (min-height:561px){dialog{margin:auto}}
 @media (orientation:landscape) and (max-height:560px){dialog{margin:8px max(8px,var(--safe-r)) 8px auto;height:calc(100% - 16px);max-height:none;width:min(460px,60%);border-radius:32px}@keyframes rise{from{transform:translateX(70px) scale(.97);opacity:0}}}
 dialog form header{display:flex;justify-content:space-between;align-items:center;padding:16px 16px 8px 26px}dialog h2{font-size:21px}dialog h3{font-size:14px;margin:26px 14px 10px}
 dialog header .plain{width:42px;min-height:42px}dialog header .plain svg{width:20px;height:20px}
 #sheetBody{overflow-y:auto;padding:4px 16px calc(max(var(--safe-b) - 8px,0px) + 20px);-webkit-overflow-scrolling:touch}
 #sheetBody p{margin:8px 10px;color:var(--soft)}#sheetBody p.lead{color:rgb(240 242 252/.86);margin-bottom:16px}
+/* the keys */
+.wide{width:min(860px,calc(100% - 16px));max-height:min(94%,860px)}
+.tabs{display:flex;gap:4px;padding:4px;margin-bottom:16px;border-radius:99px;background:var(--fill)}.tabs button{flex:1;min-height:42px;padding:0 8px;background:none;color:var(--soft)}.tabs button::before{content:none}.tabs button[aria-selected=true]{background:rgb(255 255 255/.2);color:var(--ink)}
+.board{display:block;width:100%;height:auto;font-family:Onest,system-ui,sans-serif;font-weight:500}.board g{cursor:pointer}.board rect{fill:rgb(255 255 255/.08);transition:filter .15s}.board g:hover rect{filter:brightness(1.18)}.board text{fill:rgb(255 255 255/.5);text-anchor:middle;pointer-events:none}.board .other rect{fill:rgb(255 255 255/.15)}.board .other text{fill:rgb(255 255 255/.62)}
+.board .mine text{fill:rgb(255 255 255/.86)}.board .mine .does{fill:#fff;font-weight:600}.board .mine .dark{fill:rgb(16 18 28/.72)}.board .mine .does.dark{fill:#12141f}.board .on rect{stroke:#fff;stroke-width:3}
+#sheetBody .says{min-height:3em;margin:14px 10px 10px}#sheetBody .says b{color:var(--ink)}
 /* rows that belong together share one rounded block */
 .list>button:not(.accent){display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:54px;padding:9px 18px;line-height:1.3;text-align:left;border-radius:0;background:var(--fill)}.list>button:not(.accent)::before{content:none}.list>button:not(.accent):active{scale:none;background:rgb(255 255 255/.2)}
 .list>button:not(.accent)+button{box-shadow:inset 0 1px 0 var(--line)}.list>button small{font-weight:500;color:var(--soft)}
@@ -170,13 +178,13 @@ textarea.field{min-height:92px;padding:12px 18px;resize:none;font-size:14px;line
   <div id="stage"><canvas id="screen" width="640" height="480"></canvas><div id="hint" role="status"></div></div>
   <div id="deck"></div>
   <div id="touch"></div>
-  <div id="top"><button id="openMenu" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button><button id="fast" aria-pressed="false" aria-label="Fast forward"><svg viewBox="0 0 24 24"><path d="M4 6l8 6-8 6zM13 6l8 6-8 6z" fill="currentColor"/></svg></button><span id="link"></span></div>
+  <div id="top"><button id="openMenu" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button><button id="fast" aria-pressed="false" aria-label="Fast forward"><svg viewBox="0 0 24 24"><path d="M4 6l8 6-8 6zM13 6l8 6-8 6z" fill="currentColor"/></svg></button><button id="full" aria-label="Full screen" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M4 9.5V4h5.5M20 9.5V4h-5.5M4 14.5V20h5.5M20 14.5V20h-5.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button><span id="link"></span></div>
   <div id="edit" hidden><p>Drag a control to move it.</p><button data-do="smaller">Smaller</button><button data-do="larger">Larger</button><button data-do="reset">Reset</button><button data-do="done" class="accent">Done</button></div>
 </main>
 
 <dialog id="sheet"><form method="dialog"><header><h2 tabindex="-1"></h2><button class="plain" value="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button></header></form><div id="sheetBody"></div></dialog>
 <div id="toast" role="status" popover="manual"></div>
-<script type="application/json" id="build">{"version": "1.7.1", "page": "25e3348", "engine": "c436cf0", "core": "4455d74", "states": "61003a62", "time": "2026-12-31T01:15Z"}</script>
+<script type="application/json" id="build">{"version": "1.8.0", "page": "59ae36c", "engine": "c436cf0", "core": "4455d74", "states": "61003a62", "time": "2026-12-31T09:01Z"}</script>
 <script type="application/json" id="engine-parts">{"page": false, "noJSPI": false}</script>
 <script type="application/json" id="check-sums">{"fields": 1800, "every": 300, "sums": [1964376099, 3457849336, 2982482323, 496502019, 3680436555, 1300537005]}</script>
 <script type="text/plain" id="licences">Prong is built from the work below. Prong's own code may be used under the ISC licence, like ares.
@@ -465,6 +473,27 @@ https://scripts.sil.org/OFL
 (Onest uses the same SIL Open Font License 1.1 as above.)
 
 Emscripten runtime and musl libc: MIT licence. LLVM libc++ and compiler-rt: Apache License 2.0 with LLVM Exceptions.
+
+The layouts of N64-style controllers are taken from SDL_GameControllerDB (https://github.com/mdqinc/SDL_GameControllerDB) and changed
+into Prong's own form:
+
+Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>
+
+This software is provided 'as-is', without any express or implied
+warranty.  In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.
 </script>
 <script type="text/plain" id="worklet">// Holds what the core has produced until the speaker asks for it. The core and the speaker never run at
 // exactly the same rate, so playback is stretched by up to half a percent to keep the queue near its target.
@@ -683,6 +712,7 @@ const settings = {
   delay: 'auto',
   relay: '',
   pads: {},
+  keys: {},
   layout: {},
   seen: {},
   async load() {
@@ -880,10 +910,11 @@ const Cart = {
 //   tall  - upright phones: picture on top, controls stacked on a deck below it
 //   wide  - unfolded foldables and small tablets: the same deck with the groups side by side
 //   sides - on its side: controls beside the picture, off it wherever the screen is wide enough
+//   none  - a controller or a keyboard is in use: only the picture, and on a computer (full) a button for full screen
 const DeckTall = 326,
   DeckWide = 188,
   MaxUnit = 1.34;
-function planLayout({ w, h, inset = {}, cut = 'none', ratio = 4 / 3, pads = true, size = 1, custom = {} }) {
+function planLayout({ w, h, inset = {}, cut = 'none', ratio = 4 / 3, pads = true, size = 1, custom = {}, full = false }) {
   const { top = 0, right = 0, bottom = 0, left = 0 } = inset,
     s = {};
   let mode,
@@ -906,14 +937,17 @@ function planLayout({ w, h, inset = {}, cut = 'none', ratio = 4 / 3, pads = true
     u = 1.1;
     mode = 'none';
     if (upright && h - y - ph > 76) {
-      put('menu', w / 2 - 32, y + ph + 40, 52, 40);
-      put('fast', w / 2 + 32, y + ph + 40, 52, 40);
+      const apart = full ? 64 : 32;
+      put('menu', w / 2 - apart, y + ph + 40, 52, 40);
+      put('fast', w / 2 + (full ? 0 : 32), y + ph + 40, 52, 40);
+      if (full) put('full', w / 2 + 64, y + ph + 40, 52, 40);
     } else {
       const at = Math.max(12, left + 6, x / 2 - 24),
         to = Math.max(12, right + 6, x / 2 - 24);
       over = x < 68;
       put('menu', at + 24, Math.max(14, top + 6) + 20, 48, 40);
       put('fast', w - to - 24, Math.max(14, top + 6) + 20, 48, 40);
+      if (full) put('full', over ? w - to - 80 : w - to - 24, Math.max(14, top + 6) + (over ? 20 : 68), 48, 40);
     }
     return { mode, u, over, picture, deck, spots: s, base: s };
   }
@@ -1121,9 +1155,55 @@ function stickBits(x, y) {
   return ((Math.round(v) * Math.sign(y)) & 255) | (((Math.round(u) * Math.sign(x)) & 255) << 8);
 }
 
+// Controllers made like the console's own. Browsers don't know their layout and pass on bare numbers. These are from the
+// public SDL_GameControllerDB (zlib licence, https://github.com/mdqinc/SDL_GameControllerDB), by vendor and product.
+// First the buttons A, B, Z, Start, L and R. Then C up, down, left and right, or the two axes of a stick that they move.
+// Last the D-pad's four buttons, unless it is a hat. Nintendo's own has other numbers on Linux, from its driver there,
+// hid-nintendo.c, which also says which C button is which.
+const N64Pads = {
+  '057e 2019': '1 0 6 9 4 5 / 2 7 3 8', // Nintendo's, for the Switch
+  '057e 2019 linux': '0 1 8 11 6 7 / 10 3 4 2',
+  '2dc8 3019': '0 1 8 11 6 7 / 2 5', // 8BitDo 64
+  '2dc8 2869': '0 1 8 11 6 7 / 2 5', // 8BitDo's kit for the console's own controller, and its other versions
+  '2dc8 9002': '0 1 10 11 6 7 / 8 3 4 9',
+  '2dc8 3830': '0 1 10 11 6 7 / 8 3 4 9',
+  '2e24 200b': '1 0 14 9 4 5 / 12 13 8 11', // Hyperkin Admiral
+  '2e24 0bff': '1 2 6 9 4 5 / 2 5', // Hyperkin's adapter
+  '0079 954e': '1 2 4 9 7 5 / 5 2 / 12 14 15 13', // the same, another version
+  '2f24 00f4': '1 2 6 9 4 5 / 2 5', // Mayflash's adapters
+  '2f24 00f5': '2 1 6 9 4 5 / 2 5',
+  '0079 1879': '1 2 9 8 6 7 / 5 2',
+  '289b 003c': '0 1 2 3 4 5 / 6 7 8 9 / 10 11 12 13', // Raphnet's adapters
+  '289b 0061': '0 1 2 3 4 5 / 6 7 8 9 / 10 11 12 13',
+  '289b 0063': '0 1 2 3 4 5 / 6 7 8 9 / 10 11 12 13',
+  '289b 0064': '0 1 2 3 4 5 / 6 7 8 9 / 10 11 12 13',
+  '06f7 0001': '0 3 9 8 6 7 / 5 1 4 2 / 10 11 12 13', // Adaptoid
+};
+const onLinux = /Linux|CrOS/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent),
+  numbered = /Chrome\//.test(navigator.userAgent) && !onLinux; // gives every axis its number from the USB standard. Others just count them
+const layouts = {};
+function n64Layout(pad) {
+  if (pad.mapping == 'standard' || pad.id in layouts) return layouts[pad.id];
+  const [, vendor, product] = /Vendor: (\w{4}) Product: (\w{4})/i.exec(pad.id) || /^([0-9a-f]{1,4})-([0-9a-f]{1,4})-/i.exec(pad.id) || [],
+    id = `${vendor?.padStart(4, '0')} ${product?.padStart(4, '0')}`.toLowerCase(),
+    line = (onLinux && N64Pads[id + ' linux']) || N64Pads[id];
+  if (!line) return (layouts[pad.id] = undefined);
+  const [buttons, c, cross = []] = line.split(' / ').map(part => part.split(' ')),
+    map = { own: true, x: ['a0'], y: ['a1'], up: ['hu'], down: ['hd'], left: ['hl'], right: ['hr'] };
+  ['a', 'b', 'z', 'start', 'l', 'r'].forEach((name, i) => (map[name] = ['b' + buttons[i]]));
+  if (c.length == 4) ['cUp', 'cDown', 'cLeft', 'cRight'].forEach((name, i) => (map[name] = ['b' + c[i]]));
+  else {
+    const [x, y] = c.map(n => (numbered ? +n : n == 5 ? 3 : 2));
+    Object.assign(map, { cUp: [`a${y}-`], cDown: [`a${y}+`], cLeft: [`a${x}-`], cRight: [`a${x}+`] });
+  }
+  ['up', 'down', 'left', 'right'].forEach((name, i) => cross[i] && map[name].push('b' + cross[i]));
+  return (layouts[pad.id] = map);
+}
+
 const Pads = {
   touch: 0,
-  keys: 0,
+  keys: [0, 0], // the two halves of the keyboard, see keys.js
+  second: false, // whether the second one is in use
   ports: [],
   words: [0, 0, 0, 0],
   listeners: new Set(),
@@ -1139,17 +1219,46 @@ const Pads = {
     cLeft: ['b3', 'a2-'],
     cUp: ['a3-'],
     cRight: ['b7', 'a2+'],
-    up: ['b12'],
-    down: ['b13'],
-    left: ['b14'],
-    right: ['b15'],
+    up: ['b12', 'hu'],
+    down: ['b13', 'hd'],
+    left: ['b14', 'hl'],
+    right: ['b15', 'hr'],
     x: ['a0'],
     y: ['a1'],
   },
   mapFor(pad) {
-    return settings.pads[pad.id] || this.standard;
+    return settings.pads[pad.id] || n64Layout(pad) || this.standard;
+  },
+  nameOf(pad) {
+    // "Name (Vendor: 057e Product: 2019)", or "57e-2019-Name"
+    return (
+      pad.id
+        .replace(/^[0-9a-f]{1,4}-[0-9a-f]{1,4}-/i, '')
+        .replace(/\(.*/, '')
+        .trim() || 'Controller'
+    );
+  },
+  // Which way a D-pad points that arrives as one number: from -1, up, in seven steps round to 1. Anything else is its rest,
+  // also the 0 that a browser gives before it has heard from the controller. On Linux it is two numbers, the last ones.
+  hat(pad) {
+    if (pad.mapping == 'standard') return null;
+    if (onLinux) {
+      // with fewer than six numbers, the last two may just as well be a second stick
+      if (!n64Layout(pad) && pad.axes.length < 6) return null;
+      const [x, y] = pad.axes.slice(-2).map(Math.round);
+      return x || y ? { x, y } : null;
+    }
+    const step = ((pad.axes[9] ?? 9) + 1) * 3.5,
+      n = Math.round(step);
+    if (Math.abs(step - n) > 0.07 || n < 0 || n > 7) return null;
+    return { x: [0, 1, 1, 1, 0, -1, -1, -1][n], y: [-1, -1, 0, 1, 1, 1, 0, -1][n] };
   },
   read(pad, source) {
+    if (source[0] == 'h') {
+      const at = this.hat(pad),
+        [axis, way] = { hu: ['y', -1], hd: ['y', 1], hl: ['x', -1], hr: ['x', 1] }[source];
+      return at?.[axis] == way ? 1 : 0;
+    }
     const n = +source.slice(1).replace(/[+-]$/, '');
     if (source[0] == 'b') return pad.buttons[n]?.value || +(pad.buttons[n]?.pressed || 0);
     const v = pad.axes[n] || 0;
@@ -1165,25 +1274,38 @@ const Pads = {
         const r = this.read(pad, s);
         return Math.abs(r) > Math.abs(v) ? r : v;
       }, 0);
-    return (w | stickBits(axis('x'), -axis('y'))) >>> 0;
+    let x = axis('x'),
+      y = axis('y');
+    if (map.own) {
+      // Such a stick only gets to a part of the numbers, and how far depends on the controller: the farthest so far is all.
+      const far = (this.reach[pad.id] = Math.min(1, Math.max(this.reach[pad.id] || 0.6, Math.abs(x), Math.abs(y))));
+      x /= far;
+      y /= far;
+    }
+    return (w | stickBits(x, -y)) >>> 0;
+  },
+  reach: {},
+  // Someone has a hand on it. The other numbers of a controller that the browser doesn't know may rest anywhere.
+  inUse(pad) {
+    const sticks = pad.mapping == 'standard' ? pad.axes : pad.axes.slice(0, 2);
+    return pad.buttons.some(b => b.pressed) || sticks.some(a => Math.abs(a) > 0.6 && Math.abs(a) < 1.01) || !!this.hat(pad);
   },
   list() {
     return [...(navigator.getGamepads?.() || [])].filter(p => p && p.connected);
   },
-  // controllers take players in the order in which they are first used; touch and keys are player 1
+  // controllers take players in the order in which they are first used; touch and the keyboard's first half are player 1
   poll() {
     const list = this.list();
     this.ports = this.ports.filter(i => list.some(p => p.index == i));
     for (const p of list)
-      if (!this.ports.includes(p.index) && (p.buttons.some(b => b.pressed) || p.axes.some(a => Math.abs(a) > 0.6))) {
+      if (!this.ports.includes(p.index) && this.inUse(p)) {
         this.ports.push(p.index);
         this.changed?.();
       }
-    const words = [0, 0, 0, 0];
-    words[0] = (this.touch | this.keys) >>> 0;
+    const words = [(this.touch | this.keys[0]) >>> 0, this.keys[1], 0, 0];
     this.ports.slice(0, 4).forEach((index, n) => {
       const w = this.word(list.find(p => p.index == index));
-      words[n] = n ? w : (w & 0xffff ? (words[0] & 0xffff0000) | w : words[0] | w) >>> 0;
+      words[n] = (w & 0xffff ? (words[n] & 0xffff0000) | w : words[n] | w) >>> 0;
     });
     words.forEach((w, i) => {
       if (w != this.words[i]) {
@@ -1204,35 +1326,6 @@ const Pads = {
       else motor.reset?.();
     });
     if (!any && settings.haptics && navigator.vibrate) navigator.vibrate(bits & 1 ? 800 : 0);
-  },
-  keyMap: {
-    KeyX: 'a',
-    KeyC: 'b',
-    KeyZ: 'z',
-    Enter: 'start',
-    KeyA: 'l',
-    KeyS: 'r',
-    KeyI: 'cUp',
-    KeyK: 'cDown',
-    KeyJ: 'cLeft',
-    KeyL: 'cRight',
-    KeyT: 'up',
-    KeyG: 'down',
-    KeyF: 'left',
-    KeyH: 'right',
-  },
-  held: new Set(),
-  key(event, down) {
-    if (event.target.closest?.('input,textarea,select') || event.metaKey || event.ctrlKey) return false;
-    const c = event.code;
-    if (!this.keyMap[c] && !c.startsWith('Arrow')) return false;
-    down ? this.held.add(c) : this.held.delete(c);
-    let w = 0;
-    for (const k of this.held) if (this.keyMap[k]) w |= 1 << Bits[this.keyMap[k]];
-    this.keys =
-      (w | stickBits(this.held.has('ArrowRight') - this.held.has('ArrowLeft'), this.held.has('ArrowUp') - this.held.has('ArrowDown'))) >>>
-      0;
-    return true;
   },
 };
 
@@ -1455,6 +1548,166 @@ class TouchController {
     this.onchange?.();
   }
 }
+
+// ---- the keyboard: two players, and what a computer has keys for ----
+// Keys go by their place, so the layout is the same on every keyboard. Settings only hold what someone has changed.
+const Moves = { stickUp: 'Stick up', stickDown: 'Stick down', stickLeft: 'Stick left', stickRight: 'Stick right', half: 'Half stick' };
+const Does = {
+  menu: 'Menu',
+  pause: 'Pause',
+  fast: 'Fast forward, held',
+  save: 'Save state',
+  load: 'Load state',
+  mute: 'Sound off',
+  louder: 'Louder',
+  quieter: 'Quieter',
+};
+const Keys = {
+  // who, and what: "1 a" is the first player's A button, "do" is a shortcut
+  usual: {
+    '1 stickUp': 'ArrowUp',
+    '1 stickDown': 'ArrowDown',
+    '1 stickLeft': 'ArrowLeft',
+    '1 stickRight': 'ArrowRight',
+    '1 half': 'ShiftLeft',
+    '1 a': 'KeyX',
+    '1 b': 'KeyC',
+    '1 z': 'KeyZ',
+    '1 start': 'Enter',
+    '1 l': 'KeyA',
+    '1 r': 'KeyS',
+    '1 cUp': 'KeyI',
+    '1 cDown': 'KeyK',
+    '1 cLeft': 'KeyJ',
+    '1 cRight': 'KeyL',
+    '1 up': 'KeyT',
+    '1 down': 'KeyG',
+    '1 left': 'KeyF',
+    '1 right': 'KeyH',
+    'do menu': 'Escape',
+    'do pause': 'KeyP',
+    'do fast': 'Tab',
+    'do save': 'F2',
+    'do load': 'F4',
+    'do mute': 'KeyM',
+    'do louder': 'Equal',
+    'do quieter': 'Minus',
+  },
+  // these do the same as long as nobody gives them something else to do
+  also: { NumpadAdd: 'do louder', NumpadSubtract: 'do quieter' },
+  names: {
+    ArrowUp: '↑',
+    ArrowDown: '↓',
+    ArrowLeft: '←',
+    ArrowRight: '→',
+    Escape: 'Esc',
+    ShiftLeft: 'Left Shift',
+    ShiftRight: 'Right Shift',
+    ControlLeft: 'Left Ctrl',
+    ControlRight: 'Right Ctrl',
+    AltLeft: 'Left Alt',
+    AltRight: 'Right Alt',
+    CapsLock: 'Caps Lock',
+    Minus: '−',
+    Equal: '+',
+    NumLock: 'Num Lock',
+    NumpadEnter: 'Num Enter',
+    NumpadAdd: 'Num +',
+    NumpadSubtract: 'Num −',
+    NumpadMultiply: 'Num ×',
+    NumpadDivide: 'Num ÷',
+    NumpadDecimal: 'Num .',
+    BracketLeft: '[',
+    BracketRight: ']',
+    Backslash: '\\',
+    Semicolon: ';',
+    Quote: "'",
+    Backquote: '`',
+    Comma: ',',
+    Period: '.',
+    Slash: '/',
+  },
+  letters: {}, // what is printed on the keys of this keyboard, as far as the browser tells or a key press has shown
+  held: new Set(),
+  byCode: null,
+  at(slot) {
+    return settings.keys[slot] ?? this.usual[slot] ?? '';
+  },
+  slotsOf(who) {
+    return Object.keys(who == 'do' ? Does : { ...Moves, ...ButtonNames }).map(what => `${who} ${what}`);
+  },
+  find(code) {
+    if (!this.byCode) {
+      this.byCode = { ...this.also };
+      for (const slot of ['do', '1', '2'].flatMap(who => this.slotsOf(who))) if (this.at(slot)) this.byCode[this.at(slot)] = slot;
+    }
+    return this.byCode[code];
+  },
+  // A key does one thing: what it did before is left without one.
+  set(slot, code) {
+    for (const other of ['do', '1', '2'].flatMap(who => this.slotsOf(who)))
+      if (code && other != slot && this.at(other) == code) settings.keys[other] = '';
+    settings.keys[slot] = code;
+    this.changed();
+  },
+  reset(who) {
+    for (const slot of this.slotsOf(who)) delete settings.keys[slot];
+    // a usual key that the other player or a shortcut has now stays there
+    for (const slot of this.slotsOf(who))
+      if (['do', '1', '2'].flatMap(w => this.slotsOf(w)).some(other => other != slot && this.at(slot) && this.at(other) == this.at(slot)))
+        settings.keys[slot] = '';
+    this.changed();
+  },
+  changed() {
+    this.byCode = null;
+    this.letGo();
+    settings.save();
+  },
+  label(code) {
+    if (!code) return 'None';
+    const letter = this.letters[code];
+    if (letter && letter != ' ') return letter == '=' ? '+' : letter == '-' ? '−' : letter;
+    const [, plain] = /^(?:Key|Digit)(.)$/.exec(code) || [];
+    return plain || this.names[code] || code.replace(/^Numpad(\d)$/, 'Num $1').replace(/([a-z])([A-Z])/g, '$1 $2');
+  },
+  learn(event) {
+    if (event.key?.length == 1 && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && !/^Numpad/.test(event.code))
+      this.letters[event.code] = event.key.toUpperCase();
+  },
+  press(code, down) {
+    if (down) this.held.add(code);
+    else if (!this.held.delete(code)) return;
+    this.apply();
+  },
+  letGo() {
+    if (!this.held.size) return;
+    this.held.clear();
+    this.apply();
+  },
+  apply() {
+    const on = new Set([...this.held].map(code => this.find(code)));
+    for (const [i, who] of ['1', '2'].entries()) {
+      const is = what => on.has(`${who} ${what}`);
+      let word = 0;
+      for (const name in Bits) if (is(name)) word |= 1 << Bits[name];
+      const far = is('half') ? 0.5 : 1;
+      word |= stickBits((is('stickRight') - is('stickLeft')) * far, (is('stickUp') - is('stickDown')) * far);
+      Pads.keys[i] = word >>> 0;
+    }
+    if (Pads.keys[1] && !Pads.second) {
+      // the second half of the keyboard is plugged in when it is first used, as controllers are
+      Pads.second = true;
+      Pads.changed?.();
+    }
+    Pads.poll();
+  },
+};
+navigator.keyboard
+  ?.getLayoutMap?.()
+  .then(map => {
+    for (const [code, letter] of map) Keys.letters[code] = letter.toUpperCase();
+  })
+  .catch(() => {});
 
 // ---- rooms: finding each other, then direct connections between the players ----
 // Two ways to meet. A room code uses public MQTT message brokers as a noticeboard: everything
@@ -2047,7 +2300,7 @@ const Sound = {
     Engine.call('sound', { port: pipe.port2 }, [pipe.port2]).catch(() => {});
   },
   volume() {
-    const v = settings.volume ** 2;
+    const v = this.muted ? 0 : settings.volume ** 2;
     this.node?.port.postMessage({ volume: v });
     if (this.queue) this.queue.volume = v;
   },
@@ -2062,10 +2315,12 @@ const Sound = {
     if (this.way == 'worklet' && !this.heard && sent > 96000) this.swap();
   },
   stuck: 0,
+  muted: false,
   status() {
     const c = this.context;
     if (!c || !this.way) return 'Starts with the first game.';
     if (c.state != 'running') return 'Waiting for a tap on the game.';
+    if (this.muted) return `Turned off with ${Keys.label(Keys.at('do mute'))}.`;
     if (settings.volume == 0) return 'The volume is at zero.';
     return isPhone ? 'Playing. If you hear nothing, turn up the phone with its volume buttons.' : 'Playing.';
   },
@@ -2134,6 +2389,7 @@ const toast = message => {
 };
 const oops = error => {
   console.error(error);
+  if (error?.advice) return sheet(error.message, `<p class="lead">${esc(error.advice)}</p>`);
   toast(error?.message || String(error));
 };
 const isPhone = matchMedia('(pointer:coarse)').matches,
@@ -2141,6 +2397,8 @@ const isPhone = matchMedia('(pointer:coarse)').matches,
 
 function sheet(title, html, bind, closed) {
   const d = $('sheet');
+  if (!d.open) letGo();
+  d.classList.remove('wide');
   d.querySelector('h2').textContent = title;
   const body = $('sheetBody');
   body.innerHTML = html;
@@ -2373,7 +2631,7 @@ function gameSheet(game) {
                       for (const s of ['games', 'roms', 'saves']) await Store.remove(s, game.id);
                       await Store.remove('kv', codeOf(game));
                       await Store.remove('kv', drawingOf(game));
-                      for (const k of ['auto', 'earlier', 'old', 1, 2, 3]) await Store.remove('states', game.id + ':' + k);
+                      for (const k of ['auto', 'earlier', 'old', 'quick', 1, 2, 3]) await Store.remove('states', game.id + ':' + k);
                       closeSheet();
                       showLibrary();
                       toast('Removed.');
@@ -2524,12 +2782,7 @@ const Engine = {
         if (turn == this.turn) this.message(m);
       };
     return (this.ready ??= (async () => {
-      if (!navigator.gpu)
-        throw new Error(
-          isApple
-            ? 'Prong needs iOS 26 or later, because it draws with WebGPU.'
-            : 'Prong needs a browser with WebGPU, such as a current Chrome.'
-        );
+      if (!navigator.gpu) throw noGraphics(false);
       const parts = JSON.parse(document.getElementById('engine-parts').textContent),
         wasm = await unpack('core-wasm'),
         shaders = JSON.parse(untext.decode(await unpack('shaders'))),
@@ -2585,9 +2838,7 @@ self.onmessage = e => hear(e.data);`,
       return this;
     })().catch(error => {
       if (turn == this.turn) this.restart();
-      throw /adapter/.test(error.message)
-        ? new Error("This browser doesn't hand out its graphics right now. Close other tabs, or close Prong and open it again.")
-        : error;
+      throw /adapter/.test(error.message) ? noGraphics(true) : error;
     }));
   },
   // Lets go of an engine that has failed or doesn't answer, so that the next start makes a new one.
@@ -2753,6 +3004,7 @@ async function play(game, { resume } = {}) {
         `The moment you left at ${trouble == 'version' ? 'comes from another version of Prong' : "can't be opened any more"}, ` +
           'so the game starts from its title screen.'
       );
+    else tellKeys();
   } catch (error) {
     $('hint').textContent = '';
     hidePlayer();
@@ -2770,7 +3022,7 @@ async function setAside(game, slot) {
       .then(() => Store.remove('states', game.id + ':' + slot))
       .catch(error => console.error('set aside', error));
 }
-const portKinds = () => [0, 1, 2, 3].map(i => (i < Math.max(1, Pads.ports.length) ? 1 : 0));
+const portKinds = () => [0, 1, 2, 3].map(i => (i < Math.max(Pads.second ? 2 : 1, Pads.ports.length) ? 1 : 0));
 Pads.changed = () => {
   showPads();
   arrange();
@@ -2782,7 +3034,10 @@ async function configure() {
 }
 function run() {
   if (Engine.broken) return stopped();
+  if (Player.held) $('hint').textContent = '';
+  Player.held = false;
   Player.running = true;
+  stir();
   Engine.send('visible', { value: true });
   Engine.call('start').catch(() => {});
   wakeLock(true);
@@ -2999,6 +3254,7 @@ const tellNewer = () => {
 };
 function hidePlayer() {
   setTimeout(tellNewer, 4500);
+  Player.held = Pads.second = false;
   Sound.close();
   $('player').hidden = true;
   $('library').hidden = false;
@@ -3041,7 +3297,7 @@ function arrange() {
     inset = insets(),
     ratio = settings.aspect == 'fill' ? 16 / 9 : 4 / 3,
     pads = !player.classList.contains('pad'),
-    at = { w, h, inset, cut: cutoutSide(inset), ratio, pads, size: settings.size };
+    at = { w, h, inset, cut: cutoutSide(inset), ratio, pads, size: settings.size, full: canFull };
   let plan = planLayout(at);
   if (settings.layout[plan.mode]) plan = planLayout({ ...at, custom: settings.layout[plan.mode] });
   player.classList.toggle('deck', !!plan.deck);
@@ -3053,9 +3309,12 @@ function arrange() {
   for (const [id, n] of [
     ['openMenu', 'menu'],
     ['fast', 'fast'],
+    ['full', 'full'],
   ]) {
     const s = plan.spots[n],
       e = $(id).style;
+    $(id).hidden = !s;
+    if (!s) continue;
     e.left = s.x - s.w / 2 + 'px';
     e.top = s.y - s.h / 2 + 'px';
     e.width = s.w + 'px';
@@ -3077,7 +3336,7 @@ function arrange() {
   stage.width = pw + 'px';
   stage.height = ph + 'px';
   const dpr = Math.min(devicePixelRatio || 1, 3),
-    cw = Math.min(1920, Math.round(pw * dpr)),
+    cw = Math.min(isPhone ? 1920 : 2880, Math.round(pw * dpr)), // as sharp as a 4K screen at full height
     ch = Math.round(cw / ratio),
     key = cw + 'x' + ch;
   if (Engine.post && key != arrange.last) {
@@ -3113,19 +3372,7 @@ function poll() {
 }
 let learning = null;
 addEventListener('gamepadconnected', e => {
-  toast(`${e.gamepad.id.replace(/\(.*/, '').trim() || 'Controller'} connected. Press a button to use it.`);
-});
-addEventListener('keydown', e => {
-  if (!$('player').hidden && !$('sheet').open) {
-    if (e.code == 'Escape') return void menu();
-    if (Pads.key(e, true)) {
-      e.preventDefault();
-      Pads.poll();
-    }
-  }
-});
-addEventListener('keyup', e => {
-  if (Pads.key(e, false)) Pads.poll();
+  toast(`${Pads.nameOf(e.gamepad)} connected. Press a button to use it.`);
 });
 const warnUnstored = () => toast(`This ${device} didn't store what the game has saved. Prong tries again when you leave the game.`);
 Engine.on = {
@@ -3137,6 +3384,7 @@ Engine.on = {
   rumble: m => Pads.rumble(m.bits),
   stat: m => {
     Player.stat = m;
+    watchSpeed(m);
     Sound.watch(m.sent);
     Net.stat?.(m);
   },
@@ -3162,12 +3410,14 @@ Engine.on = {
 
 // ---- menu during play ----
 $('openMenu').onclick = () => menu().catch(oops);
-$('fast').onclick = () => {
-  if (Net.playing) return toast('Fast forward is off while you play together.');
-  Player.speed = Player.speed == 1 ? 3 : 1;
-  $('fast').setAttribute('aria-pressed', Player.speed > 1);
-  Engine.call('speed', { value: Player.speed });
-};
+function fast(on = Player.speed == 1) {
+  if (Net.playing) return on && toast('Fast forward is off while you play together.');
+  if (on == Player.speed > 1) return;
+  Player.speed = on ? 3 : 1;
+  $('fast').setAttribute('aria-pressed', on);
+  Engine.call('speed', { value: Player.speed }).catch(() => {});
+}
+$('fast').onclick = () => fast();
 async function menu() {
   if (Engine.broken && Player.game) return stopped();
   const online = Net.playing;
@@ -3182,6 +3432,7 @@ async function menu() {
     `<div class="list pair">
       <button class="accent" data-do="resume">Back to the game</button>${online ? '' : alone}
       <button data-do="controls">Controls</button><button data-do="settings">Settings</button>
+      ${canFull ? `<button data-do="full">${document.fullscreenElement ? 'Leave full screen' : 'Full screen'}</button>` : ''}
       <button data-do="leave">${online ? 'Leave the room' : 'Back to the library'}</button></div>`,
     body =>
       act(body, {
@@ -3194,6 +3445,10 @@ async function menu() {
         },
         controls: () => controlsSheet(back),
         settings: () => settingsSheet(back),
+        full: () => {
+          closeSheet();
+          return fullScreen();
+        },
         leave: () => {
           sheet.closed = null;
           closeSheet();
@@ -3205,21 +3460,26 @@ async function menu() {
 }
 async function statesSheet(back) {
   const game = Player.game,
-    states = await Promise.all([1, 2, 3].map(k => Store.get('states', game.id + ':' + k)));
+    slots = [1, 2, 3, ...(hasKeys() || (await momentOf(game, 'quick')) ? ['quick'] : [])],
+    keys = `${Keys.label(Keys.at('do save'))} and ${Keys.label(Keys.at('do load'))}`,
+    states = Object.fromEntries(await Promise.all(slots.map(async k => [k, await Store.get('states', game.id + ':' + k)])));
   const body = sheet(
     'Save states',
     `<p>A save state keeps the exact moment. The game's own saves are kept as well, by themselves.</p>
-      <div class="states">${states
+      <div class="states">${slots
+        .map(k => [k, states[k]])
         .map(
-          (s, i) => `<figure>${
+          ([k, s]) => `<figure>${
             s?.shot
               ? `<img class="empty" style="object-fit:cover" src="${s.shot}"
       alt="">`
               : '<span class="empty">Empty</span>'
           }
-      <figcaption>${s ? ago(s.time) : 'Slot ' + (i + 1)}${s && !opens(s) ? ', from another version' : ''}</figcaption>
-      <div class="two"><button data-do="save" data-k="${i + 1}">Save</button>
-      <button data-do="load" data-k="${i + 1}" ${s && opens(s) ? '' : 'disabled'}>Load</button></div></figure>`
+      <figcaption>${s ? ago(s.time) : k == 'quick' ? '' : 'Slot ' + k}${s && !opens(s) ? ', from another version' : ''}${
+        k == 'quick' ? `${s ? ', ' : ''}${keys}` : ''
+      }</figcaption>
+      <div class="two"><button data-do="save" data-k="${k}">Save</button>
+      <button data-do="load" data-k="${k}" ${s && opens(s) ? '' : 'disabled'}>Load</button></div></figure>`
         )
         .join('')}</div>`,
     null,
@@ -3233,7 +3493,7 @@ async function statesSheet(back) {
       statesSheet(back);
     },
     async load(b) {
-      await Engine.call('loadState', { data: states[b.dataset.k - 1].data });
+      await Engine.call('loadState', { data: states[b.dataset.k].data });
       closeSheet();
     },
   });
@@ -3242,15 +3502,18 @@ async function statesSheet(back) {
 // ---- controls ----
 function controlsSheet(back) {
   const list = Pads.list(),
-    seat = p => (Pads.ports.includes(p.index) ? 'Player ' + (Pads.ports.indexOf(p.index) + 1) : 'Press a button on it');
+    seat = p => (Pads.ports.includes(p.index) ? 'Player ' + (Pads.ports.indexOf(p.index) + 1) : 'Press a button on it'),
+    keyboard = hasKeys()
+      ? `<h3>Keyboard</h3><div class="list"><button data-do="keys"><span>See and change the keys</span><small>${esc(keysInShort())}</small></button></div>`
+      : '';
   sheet(
     'Controls',
-    `<h3>Controllers</h3>${
+    `${isPhone ? '' : keyboard}<h3>Controllers</h3>${
       list.length
         ? `<div class="list">${list
             .map(
               p => `<button data-do="map" data-i="${p.index}">
-      <span>${esc(p.id.replace(/\(.*/, '').trim() || 'Controller')}</span><small>${seat(p)}</small></button>`
+      <span>${esc(Pads.nameOf(p))}</span><small>${seat(p)}</small></button>`
             )
             .join('')}
       </div>`
@@ -3265,7 +3528,7 @@ function controlsSheet(back) {
     <input class="switch" type="checkbox" id="sFixed"></div>
     ${navigator.vibrate ? '<div class="set"><span>Vibrate on press</span><input class="switch" type="checkbox" id="sHaptics"></div>' : ''}
     ${$('player').hidden ? '' : '<p></p><button data-do="edit" style="width:100%">Move the controls</button>'}
-    ${isPhone ? '' : '<h3>Keyboard</h3><p>Arrows move the stick. X is A, C is B, Z is Z, Enter is Start, I J K L are the C buttons, A and S are L and R.</p>'}`,
+    ${isPhone ? keyboard : ''}`,
     body => {
       bindSetting('sTouch', 'touch', () => {
         showPads();
@@ -3277,6 +3540,7 @@ function controlsSheet(back) {
       if (navigator.vibrate) bindSetting('sHaptics', 'haptics');
       act(body, {
         map: b => learnSheet(+b.dataset.i, back),
+        keys: () => keysSheet(back),
         edit: () => {
           sheet.closed = null;
           closeSheet();
@@ -3321,8 +3585,13 @@ function learnSheet(index, back) {
   const pad = () => Pads.list().find(p => p.index == index),
     names = [...Object.keys(ButtonNames), 'x', 'y'],
     label = n => ButtonNames[n] || (n == 'x' ? 'Stick right' : 'Stick down'),
-    source = s => (s[0] == 'b' ? 'Button ' + s.slice(1) : 'Axis ' + s.slice(1)),
-    sources = n => (Pads.mapFor(pad())[n] || []).map(source).join(', ') || 'Not set';
+    ways = { hu: 'D-pad up', hd: 'D-pad down', hl: 'D-pad left', hr: 'D-pad right' },
+    source = s => ways[s] || (s[0] == 'b' ? 'Button ' : 'Axis ') + s.slice(1),
+    sources = n =>
+      (Pads.mapFor(pad())[n] || [])
+        .filter(s => !ways[s] || pad().mapping != 'standard')
+        .map(source)
+        .join(', ') || 'Not set';
   let active = null,
     rest = pad().axes.slice();
   const show = () =>
@@ -3363,18 +3632,22 @@ function learnSheet(index, back) {
   learning = () => {
     const p = pad();
     if (!p || !active) return;
-    const b = p.buttons.findIndex(b => b.pressed),
-      a = p.axes.findIndex((v, i) => Math.abs(v - (rest[i] || 0)) > 0.6 && Math.abs(v) > 0.6);
-    if (b < 0 && a < 0) {
+    const hat = Pads.hat(p),
+      way = hat && (hat.x && hat.y ? '' : hat.y ? (hat.y < 0 ? 'hu' : 'hd') : hat.x < 0 ? 'hl' : 'hr'),
+      b = p.buttons.findIndex(b => b.pressed),
+      // a D-pad that is one number is no axis, whatever it rests at
+      real = v => Math.abs(v) < 1.01,
+      a = hat ? -1 : p.axes.findIndex((v, i) => real(v) && real(rest[i] || 0) && Math.abs(v - (rest[i] || 0)) > 0.6 && Math.abs(v) > 0.6);
+    if (b < 0 && a < 0 && !hat) {
       quiet = true;
       return;
     }
-    if (!quiet) return;
+    if (!quiet || way == '') return;
     quiet = false;
     const analog = active == 'x' || active == 'y';
     if (analog && a < 0) return;
-    const pressed = analog ? 'a' + a : b >= 0 ? 'b' + b : 'a' + a + (p.axes[a] > 0 ? '+' : '-');
-    settings.pads[p.id] ??= structuredClone(Pads.standard);
+    const pressed = analog ? 'a' + a : b >= 0 ? 'b' + b : way || 'a' + a + (p.axes[a] > 0 ? '+' : '-');
+    settings.pads[p.id] ??= structuredClone(Pads.mapFor(p));
     settings.pads[p.id][active] = [pressed];
     settings.save();
     active = names[names.indexOf(active) + 1] || null;
@@ -3498,6 +3771,378 @@ async function restore(file) {
   toast('Backup loaded. Add the cartridge files themselves again if they are missing.');
 }
 
+// ---- what a computer adds: shortcuts, full screen, a pointer that gets out of the way, and the page of the keys ----
+const canFull = !isPhone && !!document.fullscreenEnabled;
+// Phones and tablets show the keys once one has been pressed: they can have a keyboard too.
+const hasKeys = () => !isPhone || !!settings.seen.keyboard;
+const keysInShort = () => ['a', 'b', 'start'].map(b => `${ButtonNames[b]} is ${Keys.label(Keys.at('1 ' + b))}`).join(', ');
+function tellKeys() {
+  if (isPhone || settings.seen.keys || Pads.ports.length) return;
+  settings.seen.keys = true;
+  settings.save();
+  toast(`The arrows move, ${keysInShort()}. ${Keys.label(Keys.at('do menu'))} opens the menu.`);
+}
+
+// What is held down, nobody holds any more: the window has lost the keyboard, or a sheet has it now.
+function letGo() {
+  Keys.letGo();
+  if (letGo.fast) fast(false);
+  letGo.fast = false;
+}
+addEventListener('blur', letGo);
+document.addEventListener('visibilitychange', letGo);
+
+const Shortcuts = {
+  menu: () => menu(),
+  async pause() {
+    if (Net.playing) return toast('Pausing is off while you play together.');
+    if (Player.held) return run();
+    if (!Player.running) return;
+    await pause();
+    Player.held = true;
+    $('hint').textContent = `Paused. ${Keys.label(Keys.at('do pause'))} goes on.`;
+  },
+  fast(down) {
+    if (down && Player.speed > 1) return; // the button has it on already
+    if (down || letGo.fast) fast(down);
+    letGo.fast = down && Player.speed > 1;
+  },
+  async save() {
+    if (Net.playing) return toast('Save states are off while you play together.');
+    const wrong = await keep('quick');
+    if (wrong.state) throw new Error(`This moment couldn't be stored${because(wrong.state)}.`);
+    toast(`Saved. ${Keys.label(Keys.at('do load'))} brings you back here.`);
+  },
+  async load() {
+    if (Net.playing) return toast('Save states are off while you play together.');
+    const s = await momentOf(Player.game, 'quick');
+    if (!s) return toast(`Nothing is saved yet. ${Keys.label(Keys.at('do save'))} does that.`);
+    if (!opens(s)) throw new Error('That moment comes from another version of Prong.');
+    await Engine.call('loadState', { data: s.data });
+    toast(`Back at the moment from ${ago(s.time)}.`);
+  },
+  mute() {
+    Sound.muted = !Sound.muted;
+    Sound.volume();
+    toast(Sound.muted ? 'Sound off.' : 'Sound on.');
+  },
+  louder: () => louder(0.1),
+  quieter: () => louder(-0.1),
+};
+function louder(by) {
+  settings.volume = Math.round(Math.min(1, Math.max(0, settings.volume + by)) * 20) / 20;
+  Sound.muted = false;
+  Sound.volume();
+  settings.save();
+  toast(settings.volume ? `Volume ${Math.round(settings.volume * 100)} %` : 'Sound off.');
+}
+
+// A key that a game uses may be Ctrl, Alt or the like itself. Otherwise those are for the browser and the system.
+const forBrowser = e => ['ctrl', 'alt', 'meta'].some(m => e[m + 'Key'] && !/^(Control|Alt|Meta)/.test(e.code) && !modifier(m));
+const modifier = m => ['Left', 'Right'].some(side => Keys.find({ ctrl: 'Control', alt: 'Alt', meta: 'Meta' }[m] + side));
+addEventListener(
+  'keydown',
+  e => {
+    if (!e.code) return;
+    Keys.learn(e);
+    if (!settings.seen.keyboard) {
+      settings.seen.keyboard = true;
+      settings.save();
+    }
+    if (Keys.wanted) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) Keys.wanted(e);
+      return;
+    }
+    // held down, the key that opens the menu would close it again
+    if (e.code == 'Escape' && e.repeat) return e.preventDefault();
+    if (e.key == 'Meta') return letGo(); // a Mac doesn't tell when keys go up while Cmd is held
+    if ($('player').hidden || $('sheet').open || touch.editing || e.target.closest?.('input,textarea,select')) return;
+    if (e.code == 'Enter' && e.altKey && canFull) {
+      e.preventDefault();
+      if (!e.repeat) fullScreen().catch(oops);
+      return;
+    }
+    const slot = Keys.find(e.code);
+    if (!slot || forBrowser(e)) return;
+    e.preventDefault(); // Esc too: the same press would close the menu that it opens
+    const [who, what] = slot.split(' ');
+    if (who != 'do') {
+      if (settings.seen.touch) touched(false);
+      return Keys.press(e.code, true);
+    }
+    if (e.repeat && !/louder|quieter/.test(what)) return;
+    if (Player.busy && what != 'menu') return;
+    Promise.resolve(Shortcuts[what](true)).catch(oops);
+  },
+  true
+);
+addEventListener('keyup', e => {
+  Keys.press(e.code, false);
+  if (Keys.find(e.code) == 'do fast') Shortcuts.fast(false);
+});
+
+// ---- full screen ----
+// Esc leaves it, unless the browser lets a page keep that key. Then it opens the menu, and holding it leaves.
+async function fullScreen() {
+  if (document.fullscreenElement) return document.exitFullscreen();
+  const page = document.documentElement;
+  await page.requestFullscreen({ navigationUI: 'hide', keyboardLock: 'browser' }).catch(() => page.requestFullscreen());
+  await navigator.keyboard?.lock?.(['Escape']).catch(() => {});
+}
+document.addEventListener('fullscreenchange', () => {
+  const on = !!document.fullscreenElement;
+  $('full').setAttribute('aria-pressed', on);
+  $('full').setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen');
+  if (!on) navigator.keyboard?.unlock?.();
+  arrange();
+});
+$('full').onclick = () => fullScreen().catch(oops);
+$('player').addEventListener('dblclick', e => {
+  if (canFull && $('player').classList.contains('pad') && !touch.editing && !e.target.closest('button')) fullScreen().catch(oops);
+});
+$('top').addEventListener('click', e => e.target.closest('button')?.blur()); // or the space bar would press it again
+
+// ---- the pointer, and the buttons with it ----
+let idle;
+function stir() {
+  $('player').classList.remove('idle');
+  clearTimeout(idle);
+  if (!isPhone) idle = setTimeout(() => $('player').classList.add('idle'), 2000);
+}
+$('player').addEventListener('pointermove', stir);
+$('player').addEventListener(
+  'pointerdown',
+  e => {
+    stir();
+    if (!isPhone && e.pointerType == 'touch') touched(true);
+    if (Player.held && !e.target.closest('button')) run();
+  },
+  true
+);
+// A computer with a touch screen shows the touch controls once someone touches the game, until a key is pressed.
+function touched(on) {
+  if (!!settings.seen.touch == on || (on && Pads.ports.length)) return;
+  settings.seen.touch = on;
+  settings.save();
+  showPads();
+  arrange();
+}
+
+// ---- see and change the keys ----
+// The keys of a usual keyboard, row by row, with their width if it isn't 1. A number is a gap.
+const Board = [
+  ['Escape', 1, 'F1', 'F2', 'F3', 'F4', 0.5, 'F5', 'F6', 'F7', 'F8', 0.5, 'F9', 'F10', 'F11', 'F12'],
+  ['Backquote', ...'1234567890'.split('').map(n => 'Digit' + n), 'Minus', 'Equal', ['Backspace', 2]],
+  [['Tab', 1.5], ...'QWERTYUIOP'.split('').map(l => 'Key' + l), 'BracketLeft', 'BracketRight', ['Backslash', 1.5]],
+  [['CapsLock', 1.75], ...'ASDFGHJKL'.split('').map(l => 'Key' + l), 'Semicolon', 'Quote', ['Enter', 2.25]],
+  [['ShiftLeft', 2.25], ...'ZXCVBNM'.split('').map(l => 'Key' + l), 'Comma', 'Period', 'Slash', ['ShiftRight', 2.75]],
+  [['ControlLeft', 1.5], ['AltLeft', 1.5], 1, ['Space', 7], 1, ['AltRight', 1.5], ['ControlRight', 1.5]],
+];
+// The arrows and the number pad: where each row starts, and its keys.
+const Beside = [
+  [15.4, 4, [1, 'ArrowUp']],
+  [15.4, 5, ['ArrowLeft', 'ArrowDown', 'ArrowRight']],
+  [18.8, 1, ['NumLock', 'NumpadDivide', 'NumpadMultiply', 'NumpadSubtract']],
+  [18.8, 2, ['Numpad7', 'Numpad8', 'Numpad9', 'NumpadAdd']],
+  [18.8, 3, ['Numpad4', 'Numpad5', 'Numpad6']],
+  [18.8, 4, ['Numpad1', 'Numpad2', 'Numpad3', 'NumpadEnter']],
+  [18.8, 5, [['Numpad0', 2], 'NumpadDecimal']],
+];
+// Short enough for a key. The colours are those of the console's buttons.
+const OnKey = {
+  a: ['A', '#2e76f0'],
+  b: ['B', '#17a653'],
+  start: ['Start', '#dc2f36'],
+  cUp: ['C▲', '#f7bd12', 1],
+  cDown: ['C▼', '#f7bd12', 1],
+  cLeft: ['C◀', '#f7bd12', 1],
+  cRight: ['C▶', '#f7bd12', 1],
+  stickUp: ['▲', '#e3e7ea', 1],
+  stickDown: ['▼', '#e3e7ea', 1],
+  stickLeft: ['◀', '#e3e7ea', 1],
+  stickRight: ['▶', '#e3e7ea', 1],
+  half: ['Half', '#e3e7ea', 1],
+  z: ['Z', '#7d868c'],
+  l: ['L', '#7d868c'],
+  r: ['R', '#7d868c'],
+  up: ['+▲', '#59636b'],
+  down: ['+▼', '#59636b'],
+  left: ['+◀', '#59636b'],
+  right: ['+▶', '#59636b'],
+  menu: ['Menu', '#8f5fe0'],
+  pause: ['Pause', '#8f5fe0'],
+  fast: ['Fast', '#8f5fe0'],
+  save: ['Save', '#8f5fe0'],
+  load: ['Load', '#8f5fe0'],
+  mute: ['Mute', '#8f5fe0'],
+  louder: ['+', '#8f5fe0'],
+  quieter: ['−', '#8f5fe0'],
+};
+function board(shown, active) {
+  const S = 40,
+    keys = [];
+  const row = (x, y, list) => {
+    for (const k of list) {
+      const [code, w] = Array.isArray(k) ? k : [k, 1];
+      if (typeof code == 'number') x += code;
+      else {
+        keys.push([code, x, y, w]);
+        x += w;
+      }
+    }
+  };
+  Board.forEach((list, y) => row(0, y + (y ? 0.25 : 0), list));
+  for (const [x, y, list] of Beside) row(x, y + 0.25, list);
+  return `<svg class="board" viewBox="-2 -2 916 256" role="img" aria-label="The keyboard, with what each key does">${keys
+    .map(([code, x, y, w]) => {
+      const slot = Keys.find(code),
+        [who, what] = slot?.split(' ') || [],
+        [text, colour, dark] = OnKey[what] || [],
+        mine = who == shown,
+        width = w * S - 4,
+        cx = x * S + width / 2,
+        name = Keys.label(code).replace(/^(Left|Right|Num) /, '');
+      const size = t => (t.length > 5 ? 9.5 : t.length > 3 ? 11 : 14);
+      return `<g data-do="key" data-code="${code}" class="${mine ? 'mine' : slot ? 'other' : ''}${slot && slot == active ? ' on' : ''}">
+        <rect x="${x * S}" y="${y * S}" width="${width}" height="36" rx="8" ${mine ? `style="fill:${colour}"` : ''}/>
+        <text x="${cx}" y="${y * S + (slot ? 14 : 22.5)}" ${mine && dark ? 'class="dark"' : ''}
+          font-size="${slot ? Math.min(10.5, size(name)) : size(name)}">${esc(name)}</text>
+        ${slot ? `<text x="${cx}" y="${y * S + 28.5}" class="does${mine && dark ? ' dark' : ''}" font-size="${size(text) - 1}">${text}</text>` : ''}</g>`;
+    })
+    .join('')}</svg>`;
+}
+function keysSheet(back, who = '1') {
+  const label = slot => {
+    const what = slot.split(' ')[1];
+    return Moves[what] || ButtonNames[what] || Does[what];
+  };
+  let active = null;
+  const stop = () => {
+    active = Keys.wanted = null;
+  };
+  const show = () => {
+    const slots = Keys.slotsOf(who).filter(s => s != 'do menu'),
+      at = $('sheetBody').scrollTop,
+      none = who == '2' && slots.every(s => !Keys.at(s));
+    const says = active
+      ? `Press a key for <b>${label(active)}</b>. ${Keys.label('Escape')} leaves it as it is, Delete takes its key away.`
+      : none
+        ? 'Two can play on this keyboard. Choose a control below, then press the key for it. The next one follows by itself.'
+        : 'Choose a control or a key, then press the new key for it.';
+    sheet(
+      'Keys',
+      `<div class="tabs" role="tablist">${[
+        ['1', 'Player 1'],
+        ['2', 'Player 2'],
+        ['do', 'Shortcuts'],
+      ]
+        .map(([id, name]) => `<button role="tab" data-do="who" data-id="${id}" aria-selected="${who == id}">${name}</button>`)
+        .join('')}</div>
+      ${board(who, active)}<p class="says">${says}</p>
+      <div class="learn">${slots
+        .map(
+          s =>
+            `<button data-do="pick" data-s="${s}" aria-pressed="${s == active}">${label(s)}<small>${esc(Keys.label(Keys.at(s)))}</small></button>`
+        )
+        .join('')}</div>
+      ${who == 'do' ? '<p>Esc always opens the menu.' : ''}
+      ${who == 'do' && canFull ? 'Alt and Enter, or a double click on the game, switch to full screen.' : ''}
+      <p></p><div class="two"><button data-do="reset">${who == '2' ? 'Without keys' : 'The usual keys'}</button>
+      <button class="accent" data-do="done">Done</button></div>`,
+      body =>
+        act(body, {
+          who: b => {
+            stop();
+            who = b.dataset.id;
+            show();
+          },
+          pick: b => want(b.dataset.s == active ? null : b.dataset.s),
+          key: b => {
+            if (active) return give(b.dataset.code);
+            const slot = Keys.find(b.dataset.code);
+            if (!slot || slot == 'do menu') return;
+            who = slot.split(' ')[0];
+            want(slot);
+          },
+          reset: () => {
+            stop();
+            Keys.reset(who);
+            show();
+          },
+          done: () => {
+            sheet.closed = null;
+            stop();
+            controlsSheet(back);
+          },
+        }),
+      () => {
+        stop();
+        back?.();
+      }
+    );
+    $('sheet').classList.add('wide');
+    $('sheetBody').scrollTop = at;
+  };
+  const want = slot => {
+    active = slot;
+    Keys.wanted = slot && (e => give(e.code));
+    show();
+  };
+  const give = code => {
+    const slot = active,
+      list = Keys.slotsOf(who);
+    if (code == 'Escape') return want(null);
+    Keys.set(slot, code == 'Delete' ? '' : code);
+    // someone who sets up a whole player goes from one to the next
+    const next = list.slice(list.indexOf(slot) + 1).find(s => !Keys.at(s));
+    want(who == '2' && code != 'Delete' && next ? next : null);
+  };
+  show();
+}
+
+// ---- when a computer can't run Prong, or not fast enough ----
+function noGraphics(known) {
+  // known: the browser has WebGPU, but gives no graphics card
+  const ua = navigator.userAgent,
+    safari = /Safari\//.test(ua) && !/Chrome\/|CriOS|FxiOS|Android/.test(ua);
+  if (isPhone || isApple)
+    return new Error(
+      known
+        ? "This browser doesn't hand out its graphics right now. Close other tabs, or close Prong and open it again."
+        : isApple
+          ? 'Prong needs iOS 26 or later, because it draws with WebGPU.'
+          : 'Prong needs a browser with WebGPU, such as a current Chrome.'
+    );
+  const advice = known
+    ? /Linux/.test(ua)
+      ? `Prong draws with WebGPU, and this browser doesn't use this computer's graphics card for that. On Linux, Chrome only does so by itself with
+        newer Intel and NVIDIA cards. With others, open chrome://flags, switch on "Unsafe WebGPU Support" and "Vulkan", and start Chrome again.`
+      : `Prong draws with WebGPU, and this browser has no graphics card for that. Close other tabs first. If that doesn't help, look in the browser's
+        settings, under System, whether it uses graphics acceleration, bring the graphics driver up to date, and start the browser again.`
+    : !isSecureContext
+      ? 'Prong draws with WebGPU, which browsers only allow on secure pages. Open it from an https address, or as a file on this computer.'
+      : safari
+        ? 'Prong draws with WebGPU, which Safari only has on macOS 26 and later. Update macOS, or open Prong in Chrome or Edge.'
+        : 'Prong draws with WebGPU, which this browser does not have. A current Chrome or Edge has it.';
+  return Object.assign(new Error("Prong can't draw here"), { advice: advice.replace(/\s+/g, ' ') });
+}
+// Windows gives browsers the chip that saves power, whatever a page asks for. If the game waits for that chip and not for
+// the processor, a laptop may have a faster one. Said once, and always in the report.
+const slowChip = `If this computer has two graphics chips, the browser may use the slower one. In the Windows settings, under System, Display and
+  Graphics, add your browser and choose High performance. Then start the browser again.`;
+function watchSpeed(m) {
+  const waits = /Windows/.test(navigator.userAgent) && Player.speed == 1 && !document.hidden && m.fps < 45 && m.ms < 10 && m.hz > 45;
+  watchSpeed.seconds = waits ? (watchSpeed.seconds || 0) + 1 : 0;
+  if (watchSpeed.seconds < 12 || Player.slow) return;
+  Player.slow = true;
+  if (settings.seen.slow || $('sheet').open) return;
+  settings.seen.slow = true;
+  settings.save();
+  toast("The graphics chip can't keep up. What may help is in Settings, under How Prong runs here.");
+}
+
 // ---- which build this is ----
 // page: everything in this file. engine: what decides how a game runs; players need the same one. states: changes when
 // kept moments of other builds can no longer be read. All written by pack.py.
@@ -3539,8 +4184,9 @@ const Report = {
   browser() {
     const ua = navigator.userAgent,
       version = /Version\/([\d.]+).*Safari/.exec(ua),
-      name = /(SamsungBrowser|Firefox|FxiOS|CriOS|EdgA?|Chrome)\/([\d.]+)/.exec(ua),
-      names = { SamsungBrowser: 'Samsung Internet', FxiOS: 'Firefox', CriOS: 'Chrome', Edg: 'Edge', EdgA: 'Edge' },
+      // the others built on Chromium also say Chrome
+      name = /(SamsungBrowser|Firefox|FxiOS|CriOS|EdgA?|OPR)\/([\d.]+)/.exec(ua) || /(Chrome)\/([\d.]+)/.exec(ua),
+      names = { SamsungBrowser: 'Samsung Internet', FxiOS: 'Firefox', CriOS: 'Chrome', Edg: 'Edge', EdgA: 'Edge', OPR: 'Opera' },
       system = /iPhone|iPad|Android [\d.]+|Windows|CrOS|Macintosh|Linux/.exec(ua)?.[0] || '';
     const browser = name ? `${names[name[1]] || name[1]} ${name[2]}` : version ? 'Safari ' + version[1] : 'unknown';
     return `${browser}, ${isApple && !/iP/.test(system) ? 'iPad' : system}`;
@@ -3654,6 +4300,7 @@ async function reportSheet(back) {
         .filter(([title]) => title != 'One-minute check')
         .map(([title, facts]) => `<h3>${title}</h3>${facts ? rows(facts) : '<p>Play a game for a minute, then look here again.</p>'}`)
         .join('')}
+      ${Player.slow ? `<p class="lead">The graphics chip couldn't keep up. ${slowChip}</p>` : ''}
       <h3>One-minute check</h3>${Report.check ? rows(Report.checked()) : ''}
       <p>Prong plays its built-in game by itself, as fast as this ${device} can, and compares the result with the reference.</p>
       ${
@@ -3700,7 +4347,7 @@ async function checkSheet(back) {
     if (!open) return;
     sheet.closed = back;
     closeSheet();
-    throw new Error("The check didn't finish. " + error.message);
+    throw error.advice ? error : new Error("The check didn't finish. " + error.message);
   } finally {
     Player.busy = false;
     wakeLock(false);

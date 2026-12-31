@@ -1,6 +1,6 @@
 // The finished page in the browsers that are installed on this computer, in a desktop window. In each of them:
 // - the one-minute check gives the reference result, and the screen after it is the same as everywhere else
-// - a game starts, its picture gets as far as the window, the keyboard plays it, and the menu opens
+// - a game starts, its picture gets as far as the window, the keyboard plays it, and Escape opens the menu
 // It also says which graphics card drew, how long the drawing programs took to get ready, and how fast it was.
 // desktop.cjs [chrome] [msedge] [safari] [lab]    lab is the browser of the other tests; with --write it notes the screen
 // Without a name: Chrome and Edge, and Safari on a Mac.
@@ -121,7 +121,7 @@ async function test(name, b) {
   else {
     ok('a browser other than Safari has graphics', name == 'safari');
     await b.click('#play');
-    const says = () => b.run(() => $('toast').textContent);
+    const says = () => b.run(() => ($('sheet').open ? $('sheet').innerText : ''));
     for (let i = 0; i < 40 && !(await says()); i++) await wait(250);
     ok('the page says that there are no graphics', /WebGPU|graphics/.test(await says()), await says());
     console.log('     no graphics here, so no game was started. The page says:', await says());
@@ -154,15 +154,7 @@ async function test(name, b) {
   await b.key('Escape', true);
   await b.key('Escape', false);
   await wait(500);
-  const menuOpen = () => b.run(() => $('sheet').open && /Back to the game/.test($('sheet').innerText));
-  if (await menuOpen()) console.log('ok   Escape opens the menu');
-  else {
-    // the same key press also closes the window that it has just opened. To be put right with the rest of the keyboard
-    console.log('     known: Escape does not keep the menu open');
-    await b.click('#openMenu');
-    await wait(500);
-    ok('the button opens the menu', await menuOpen());
-  }
+  ok('Escape opens the menu', await b.run(() => $('sheet').open && /Back to the game/.test($('sheet').innerText)));
   await b.run(() => {
     sheet.closed = null;
     closeSheet();

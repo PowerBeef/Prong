@@ -39,8 +39,9 @@ const Report = {
   browser() {
     const ua = navigator.userAgent,
       version = /Version\/([\d.]+).*Safari/.exec(ua),
-      name = /(SamsungBrowser|Firefox|FxiOS|CriOS|EdgA?|Chrome)\/([\d.]+)/.exec(ua),
-      names = { SamsungBrowser: 'Samsung Internet', FxiOS: 'Firefox', CriOS: 'Chrome', Edg: 'Edge', EdgA: 'Edge' },
+      // the others built on Chromium also say Chrome
+      name = /(SamsungBrowser|Firefox|FxiOS|CriOS|EdgA?|OPR)\/([\d.]+)/.exec(ua) || /(Chrome)\/([\d.]+)/.exec(ua),
+      names = { SamsungBrowser: 'Samsung Internet', FxiOS: 'Firefox', CriOS: 'Chrome', Edg: 'Edge', EdgA: 'Edge', OPR: 'Opera' },
       system = /iPhone|iPad|Android [\d.]+|Windows|CrOS|Macintosh|Linux/.exec(ua)?.[0] || '';
     const browser = name ? `${names[name[1]] || name[1]} ${name[2]}` : version ? 'Safari ' + version[1] : 'unknown';
     return `${browser}, ${isApple && !/iP/.test(system) ? 'iPad' : system}`;
@@ -154,6 +155,7 @@ async function reportSheet(back) {
         .filter(([title]) => title != 'One-minute check')
         .map(([title, facts]) => `<h3>${title}</h3>${facts ? rows(facts) : '<p>Play a game for a minute, then look here again.</p>'}`)
         .join('')}
+      ${Player.slow ? `<p class="lead">The graphics chip couldn't keep up. ${slowChip}</p>` : ''}
       <h3>One-minute check</h3>${Report.check ? rows(Report.checked()) : ''}
       <p>Prong plays its built-in game by itself, as fast as this ${device} can, and compares the result with the reference.</p>
       ${
@@ -200,7 +202,7 @@ async function checkSheet(back) {
     if (!open) return;
     sheet.closed = back;
     closeSheet();
-    throw new Error("The check didn't finish. " + error.message);
+    throw error.advice ? error : new Error("The check didn't finish. " + error.message);
   } finally {
     Player.busy = false;
     wakeLock(false);

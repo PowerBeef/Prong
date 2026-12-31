@@ -113,6 +113,7 @@ const settings = {
   delay: 'auto',
   relay: '',
   pads: {},
+  keys: {},
   layout: {},
   seen: {},
   async load() {

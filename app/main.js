@@ -33,6 +33,7 @@ const toast = message => {
 };
 const oops = error => {
   console.error(error);
+  if (error?.advice) return sheet(error.message, `<p class="lead">${esc(error.advice)}</p>`);
   toast(error?.message || String(error));
 };
 const isPhone = matchMedia('(pointer:coarse)').matches,
@@ -40,6 +41,8 @@ const isPhone = matchMedia('(pointer:coarse)').matches,
 
 function sheet(title, html, bind, closed) {
   const d = $('sheet');
+  if (!d.open) letGo();
+  d.classList.remove('wide');
   d.querySelector('h2').textContent = title;
   const body = $('sheetBody');
   body.innerHTML = html;
@@ -272,7 +275,7 @@ function gameSheet(game) {
                       for (const s of ['games', 'roms', 'saves']) await Store.remove(s, game.id);
                       await Store.remove('kv', codeOf(game));
                       await Store.remove('kv', drawingOf(game));
-                      for (const k of ['auto', 'earlier', 'old', 1, 2, 3]) await Store.remove('states', game.id + ':' + k);
+                      for (const k of ['auto', 'earlier', 'old', 'quick', 1, 2, 3]) await Store.remove('states', game.id + ':' + k);
                       closeSheet();
                       showLibrary();
                       toast('Removed.');
@@ -423,12 +426,7 @@ const Engine = {
         if (turn == this.turn) this.message(m);
       };
     return (this.ready ??= (async () => {
-      if (!navigator.gpu)
-        throw new Error(
-          isApple
-            ? 'Prong needs iOS 26 or later, because it draws with WebGPU.'
-            : 'Prong needs a browser with WebGPU, such as a current Chrome.'
-        );
+      if (!navigator.gpu) throw noGraphics(false);
       const parts = JSON.parse(document.getElementById('engine-parts').textContent),
         wasm = await unpack('core-wasm'),
         shaders = JSON.parse(untext.decode(await unpack('shaders'))),
@@ -484,9 +482,7 @@ self.onmessage = e => hear(e.data);`,
       return this;
     })().catch(error => {
       if (turn == this.turn) this.restart();
-      throw /adapter/.test(error.message)
-        ? new Error("This browser doesn't hand out its graphics right now. Close other tabs, or close Prong and open it again.")
-        : error;
+      throw /adapter/.test(error.message) ? noGraphics(true) : error;
     }));
   },
   // Lets go of an engine that has failed or doesn't answer, so that the next start makes a new one.
@@ -652,6 +648,7 @@ async function play(game, { resume } = {}) {
         `The moment you left at ${trouble == 'version' ? 'comes from another version of Prong' : "can't be opened any more"}, ` +
           'so the game starts from its title screen.'
       );
+    else tellKeys();
   } catch (error) {
     $('hint').textContent = '';
     hidePlayer();
@@ -669,7 +666,7 @@ async function setAside(game, slot) {
       .then(() => Store.remove('states', game.id + ':' + slot))
       .catch(error => console.error('set aside', error));
 }
-const portKinds = () => [0, 1, 2, 3].map(i => (i < Math.max(1, Pads.ports.length) ? 1 : 0));
+const portKinds = () => [0, 1, 2, 3].map(i => (i < Math.max(Pads.second ? 2 : 1, Pads.ports.length) ? 1 : 0));
 Pads.changed = () => {
   showPads();
   arrange();
@@ -681,7 +678,10 @@ async function configure() {
 }
 function run() {
   if (Engine.broken) return stopped();
+  if (Player.held) $('hint').textContent = '';
+  Player.held = false;
   Player.running = true;
+  stir();
   Engine.send('visible', { value: true });
   Engine.call('start').catch(() => {});
   wakeLock(true);
@@ -898,6 +898,7 @@ const tellNewer = () => {
 };
 function hidePlayer() {
   setTimeout(tellNewer, 4500);
+  Player.held = Pads.second = false;
   Sound.close();
   $('player').hidden = true;
   $('library').hidden = false;
@@ -940,7 +941,7 @@ function arrange() {
     inset = insets(),
     ratio = settings.aspect == 'fill' ? 16 / 9 : 4 / 3,
     pads = !player.classList.contains('pad'),
-    at = { w, h, inset, cut: cutoutSide(inset), ratio, pads, size: settings.size };
+    at = { w, h, inset, cut: cutoutSide(inset), ratio, pads, size: settings.size, full: canFull };
   let plan = planLayout(at);
   if (settings.layout[plan.mode]) plan = planLayout({ ...at, custom: settings.layout[plan.mode] });
   player.classList.toggle('deck', !!plan.deck);
@@ -952,9 +953,12 @@ function arrange() {
   for (const [id, n] of [
     ['openMenu', 'menu'],
     ['fast', 'fast'],
+    ['full', 'full'],
   ]) {
     const s = plan.spots[n],
       e = $(id).style;
+    $(id).hidden = !s;
+    if (!s) continue;
     e.left = s.x - s.w / 2 + 'px';
     e.top = s.y - s.h / 2 + 'px';
     e.width = s.w + 'px';
@@ -976,7 +980,7 @@ function arrange() {
   stage.width = pw + 'px';
   stage.height = ph + 'px';
   const dpr = Math.min(devicePixelRatio || 1, 3),
-    cw = Math.min(1920, Math.round(pw * dpr)),
+    cw = Math.min(isPhone ? 1920 : 2880, Math.round(pw * dpr)), // as sharp as a 4K screen at full height
     ch = Math.round(cw / ratio),
     key = cw + 'x' + ch;
   if (Engine.post && key != arrange.last) {
@@ -1012,19 +1016,7 @@ function poll() {
 }
 let learning = null;
 addEventListener('gamepadconnected', e => {
-  toast(`${e.gamepad.id.replace(/\(.*/, '').trim() || 'Controller'} connected. Press a button to use it.`);
-});
-addEventListener('keydown', e => {
-  if (!$('player').hidden && !$('sheet').open) {
-    if (e.code == 'Escape') return void menu();
-    if (Pads.key(e, true)) {
-      e.preventDefault();
-      Pads.poll();
-    }
-  }
-});
-addEventListener('keyup', e => {
-  if (Pads.key(e, false)) Pads.poll();
+  toast(`${Pads.nameOf(e.gamepad)} connected. Press a button to use it.`);
 });
 const warnUnstored = () => toast(`This ${device} didn't store what the game has saved. Prong tries again when you leave the game.`);
 Engine.on = {
@@ -1036,6 +1028,7 @@ Engine.on = {
   rumble: m => Pads.rumble(m.bits),
   stat: m => {
     Player.stat = m;
+    watchSpeed(m);
     Sound.watch(m.sent);
     Net.stat?.(m);
   },
@@ -1061,12 +1054,14 @@ Engine.on = {
 
 // ---- menu during play ----
 $('openMenu').onclick = () => menu().catch(oops);
-$('fast').onclick = () => {
-  if (Net.playing) return toast('Fast forward is off while you play together.');
-  Player.speed = Player.speed == 1 ? 3 : 1;
-  $('fast').setAttribute('aria-pressed', Player.speed > 1);
-  Engine.call('speed', { value: Player.speed });
-};
+function fast(on = Player.speed == 1) {
+  if (Net.playing) return on && toast('Fast forward is off while you play together.');
+  if (on == Player.speed > 1) return;
+  Player.speed = on ? 3 : 1;
+  $('fast').setAttribute('aria-pressed', on);
+  Engine.call('speed', { value: Player.speed }).catch(() => {});
+}
+$('fast').onclick = () => fast();
 async function menu() {
   if (Engine.broken && Player.game) return stopped();
   const online = Net.playing;
@@ -1081,6 +1076,7 @@ async function menu() {
     `<div class="list pair">
       <button class="accent" data-do="resume">Back to the game</button>${online ? '' : alone}
       <button data-do="controls">Controls</button><button data-do="settings">Settings</button>
+      ${canFull ? `<button data-do="full">${document.fullscreenElement ? 'Leave full screen' : 'Full screen'}</button>` : ''}
       <button data-do="leave">${online ? 'Leave the room' : 'Back to the library'}</button></div>`,
     body =>
       act(body, {
@@ -1093,6 +1089,10 @@ async function menu() {
         },
         controls: () => controlsSheet(back),
         settings: () => settingsSheet(back),
+        full: () => {
+          closeSheet();
+          return fullScreen();
+        },
         leave: () => {
           sheet.closed = null;
           closeSheet();
@@ -1104,21 +1104,26 @@ async function menu() {
 }
 async function statesSheet(back) {
   const game = Player.game,
-    states = await Promise.all([1, 2, 3].map(k => Store.get('states', game.id + ':' + k)));
+    slots = [1, 2, 3, ...(hasKeys() || (await momentOf(game, 'quick')) ? ['quick'] : [])],
+    keys = `${Keys.label(Keys.at('do save'))} and ${Keys.label(Keys.at('do load'))}`,
+    states = Object.fromEntries(await Promise.all(slots.map(async k => [k, await Store.get('states', game.id + ':' + k)])));
   const body = sheet(
     'Save states',
     `<p>A save state keeps the exact moment. The game's own saves are kept as well, by themselves.</p>
-      <div class="states">${states
+      <div class="states">${slots
+        .map(k => [k, states[k]])
         .map(
-          (s, i) => `<figure>${
+          ([k, s]) => `<figure>${
             s?.shot
               ? `<img class="empty" style="object-fit:cover" src="${s.shot}"
       alt="">`
               : '<span class="empty">Empty</span>'
           }
-      <figcaption>${s ? ago(s.time) : 'Slot ' + (i + 1)}${s && !opens(s) ? ', from another version' : ''}</figcaption>
-      <div class="two"><button data-do="save" data-k="${i + 1}">Save</button>
-      <button data-do="load" data-k="${i + 1}" ${s && opens(s) ? '' : 'disabled'}>Load</button></div></figure>`
+      <figcaption>${s ? ago(s.time) : k == 'quick' ? '' : 'Slot ' + k}${s && !opens(s) ? ', from another version' : ''}${
+        k == 'quick' ? `${s ? ', ' : ''}${keys}` : ''
+      }</figcaption>
+      <div class="two"><button data-do="save" data-k="${k}">Save</button>
+      <button data-do="load" data-k="${k}" ${s && opens(s) ? '' : 'disabled'}>Load</button></div></figure>`
         )
         .join('')}</div>`,
     null,
@@ -1132,7 +1137,7 @@ async function statesSheet(back) {
       statesSheet(back);
     },
     async load(b) {
-      await Engine.call('loadState', { data: states[b.dataset.k - 1].data });
+      await Engine.call('loadState', { data: states[b.dataset.k].data });
       closeSheet();
     },
   });
@@ -1141,15 +1146,18 @@ async function statesSheet(back) {
 // ---- controls ----
 function controlsSheet(back) {
   const list = Pads.list(),
-    seat = p => (Pads.ports.includes(p.index) ? 'Player ' + (Pads.ports.indexOf(p.index) + 1) : 'Press a button on it');
+    seat = p => (Pads.ports.includes(p.index) ? 'Player ' + (Pads.ports.indexOf(p.index) + 1) : 'Press a button on it'),
+    keyboard = hasKeys()
+      ? `<h3>Keyboard</h3><div class="list"><button data-do="keys"><span>See and change the keys</span><small>${esc(keysInShort())}</small></button></div>`
+      : '';
   sheet(
     'Controls',
-    `<h3>Controllers</h3>${
+    `${isPhone ? '' : keyboard}<h3>Controllers</h3>${
       list.length
         ? `<div class="list">${list
             .map(
               p => `<button data-do="map" data-i="${p.index}">
-      <span>${esc(p.id.replace(/\(.*/, '').trim() || 'Controller')}</span><small>${seat(p)}</small></button>`
+      <span>${esc(Pads.nameOf(p))}</span><small>${seat(p)}</small></button>`
             )
             .join('')}
       </div>`
@@ -1164,7 +1172,7 @@ function controlsSheet(back) {
     <input class="switch" type="checkbox" id="sFixed"></div>
     ${navigator.vibrate ? '<div class="set"><span>Vibrate on press</span><input class="switch" type="checkbox" id="sHaptics"></div>' : ''}
     ${$('player').hidden ? '' : '<p></p><button data-do="edit" style="width:100%">Move the controls</button>'}
-    ${isPhone ? '' : '<h3>Keyboard</h3><p>Arrows move the stick. X is A, C is B, Z is Z, Enter is Start, I J K L are the C buttons, A and S are L and R.</p>'}`,
+    ${isPhone ? keyboard : ''}`,
     body => {
       bindSetting('sTouch', 'touch', () => {
         showPads();
@@ -1176,6 +1184,7 @@ function controlsSheet(back) {
       if (navigator.vibrate) bindSetting('sHaptics', 'haptics');
       act(body, {
         map: b => learnSheet(+b.dataset.i, back),
+        keys: () => keysSheet(back),
         edit: () => {
           sheet.closed = null;
           closeSheet();
@@ -1220,8 +1229,13 @@ function learnSheet(index, back) {
   const pad = () => Pads.list().find(p => p.index == index),
     names = [...Object.keys(ButtonNames), 'x', 'y'],
     label = n => ButtonNames[n] || (n == 'x' ? 'Stick right' : 'Stick down'),
-    source = s => (s[0] == 'b' ? 'Button ' + s.slice(1) : 'Axis ' + s.slice(1)),
-    sources = n => (Pads.mapFor(pad())[n] || []).map(source).join(', ') || 'Not set';
+    ways = { hu: 'D-pad up', hd: 'D-pad down', hl: 'D-pad left', hr: 'D-pad right' },
+    source = s => ways[s] || (s[0] == 'b' ? 'Button ' : 'Axis ') + s.slice(1),
+    sources = n =>
+      (Pads.mapFor(pad())[n] || [])
+        .filter(s => !ways[s] || pad().mapping != 'standard')
+        .map(source)
+        .join(', ') || 'Not set';
   let active = null,
     rest = pad().axes.slice();
   const show = () =>
@@ -1262,18 +1276,22 @@ function learnSheet(index, back) {
   learning = () => {
     const p = pad();
     if (!p || !active) return;
-    const b = p.buttons.findIndex(b => b.pressed),
-      a = p.axes.findIndex((v, i) => Math.abs(v - (rest[i] || 0)) > 0.6 && Math.abs(v) > 0.6);
-    if (b < 0 && a < 0) {
+    const hat = Pads.hat(p),
+      way = hat && (hat.x && hat.y ? '' : hat.y ? (hat.y < 0 ? 'hu' : 'hd') : hat.x < 0 ? 'hl' : 'hr'),
+      b = p.buttons.findIndex(b => b.pressed),
+      // a D-pad that is one number is no axis, whatever it rests at
+      real = v => Math.abs(v) < 1.01,
+      a = hat ? -1 : p.axes.findIndex((v, i) => real(v) && real(rest[i] || 0) && Math.abs(v - (rest[i] || 0)) > 0.6 && Math.abs(v) > 0.6);
+    if (b < 0 && a < 0 && !hat) {
       quiet = true;
       return;
     }
-    if (!quiet) return;
+    if (!quiet || way == '') return;
     quiet = false;
     const analog = active == 'x' || active == 'y';
     if (analog && a < 0) return;
-    const pressed = analog ? 'a' + a : b >= 0 ? 'b' + b : 'a' + a + (p.axes[a] > 0 ? '+' : '-');
-    settings.pads[p.id] ??= structuredClone(Pads.standard);
+    const pressed = analog ? 'a' + a : b >= 0 ? 'b' + b : way || 'a' + a + (p.axes[a] > 0 ? '+' : '-');
+    settings.pads[p.id] ??= structuredClone(Pads.mapFor(p));
     settings.pads[p.id][active] = [pressed];
     settings.save();
     active = names[names.indexOf(active) + 1] || null;

@@ -28,12 +28,31 @@ Open <https://powerbeef.github.io/Prong/>. It needs a browser with WebGPU:
 
 | | |
 |---|---|
-| iPhone, iPad, Mac | Safari on version 26 or later |
-| Android, Windows, ChromeOS | A current Chrome or another Chromium browser |
+| iPhone, iPad | Safari on version 26 or later |
+| Mac | A current Chrome, Edge or another Chromium browser. Or Safari on macOS 26 or later, not tried yet |
+| Windows, ChromeOS, Android | A current Chrome, Edge or another Chromium browser |
+| Linux | The same, with a newer Intel card, or an NVIDIA card on Wayland. With others, WebGPU has to be switched on in `chrome://flags` |
 
 Add it to the Home Screen to play full screen. Once opened, it also works offline: the stored copy opens at once, and a newer version is fetched behind it for the next time.
 
 On a computer you can also [download `prong.html`](https://github.com/PowerBeef/Prong/releases/latest/download/prong.html) and open it from disk. On a phone, use the address above: phones often only show a preview of a downloaded page. To host it yourself, put the file on an `https` address, with `app/sw.js` next to it if it should work offline.
+
+### On a computer
+
+| Key | What it does |
+|---|---|
+| Arrows, with <kbd>Shift</kbd> half way | Stick |
+| <kbd>X</kbd> <kbd>C</kbd> <kbd>Z</kbd> <kbd>Enter</kbd> | A, B, Z, Start |
+| <kbd>A</kbd> <kbd>S</kbd> | L, R |
+| <kbd>I</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> | C buttons |
+| <kbd>T</kbd> <kbd>F</kbd> <kbd>G</kbd> <kbd>H</kbd> | D-pad |
+| <kbd>Esc</kbd> | Menu |
+| <kbd>Alt</kbd>+<kbd>Enter</kbd>, or a double click on the game | Full screen |
+| <kbd>P</kbd>, <kbd>Tab</kbd> held | Pause, fast forward |
+| <kbd>F2</kbd>, <kbd>F4</kbd> | Save a moment, go back to it |
+| <kbd>M</kbd>, <kbd>+</kbd>, <kbd>−</kbd> | Sound off, louder, quieter |
+
+Every key can be changed under Controls, and a second player can have keys on the same keyboard. Controllers made like the console's own are known by themselves: Nintendo's for the Switch, 8BitDo's, and the usual adapters. Most of these layouts come from a public list and haven't been tried on the real thing here. "Assign buttons" puts any of them right.
 
 Add your own cartridge files (`.z64`, `.n64`, `.v64` or a `.zip` of one). They stay on your device. **No commercial games are included, and please don't ask for any.**
 
@@ -95,6 +114,7 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 | `core/safari` | The core in Safari's engine, with a fault in it that Prong has to notice |
 | `core/picture` | What saves work for the graphics chip never shows: pictures that are not made again, and drawing programs kept from before |
 | `core/state`, `rollback`, `ports`, `lost` | Kept moments, going back in time, controllers, a graphics device that goes away |
+| `keys` | A computer: the keyboard with its shortcuts and its second player, full screen, the pointer, N64-style controllers, and what someone reads whose browser has no graphics |
 | `failures` | Broken graphics, engines, moments and storage. Nothing good may be lost |
 | `builds` | Names of builds, the report, rooms with two versions |
 | `code` | Translated code and the list of drawing programs, kept from one session to the next; code of another build or damaged code |
@@ -134,6 +154,6 @@ The code of both processors is interpreted first. What runs 16 times is translat
 
 ## Licence and credits
 
-Prong's own code is under the [ISC licence](LICENSE), like ares. It stands on [ares](https://github.com/ares-emulator/ares), [paraLLEl-RDP](https://github.com/Themaister/parallel-rdp) and the fonts Unbounded and Onest. The full list and all licence texts are in [`app/licences.txt`](app/licences.txt).
+Prong's own code is under the [ISC licence](LICENSE), like ares. It stands on [ares](https://github.com/ares-emulator/ares), [paraLLEl-RDP](https://github.com/Themaister/parallel-rdp) and the fonts Unbounded and Onest. The layouts of N64-style controllers come from [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB). The full list and all licence texts are in [`app/licences.txt`](app/licences.txt).
 
 Prong is not connected with Nintendo. Nintendo 64 is a trademark of Nintendo.

@@ -2,6 +2,21 @@
 
 A version is released by itself once its part below is written and it has passed the tests. See "Release it" in the [README](README.md).
 
+## 1.8.0
+
+For computers. Phones look and play as before.
+
+- Full screen: with its button, a double click on the game, or Alt and Enter.
+- Esc opens the menu and leaves it open. Until now the same press closed it again.
+- New keys: Shift for half the stick, P to pause, Tab for fast forward, F2 and F4 to save a moment and go back to it, M, + and − for the sound.
+- A page under Controls shows the whole keyboard. Every key can be changed there, and a second player can have keys on it.
+- Keys no longer stay pressed when you switch to another window.
+- The pointer and the buttons disappear after two seconds without a movement.
+- Controllers made like the console's own work without setting them up: Nintendo's for the Switch, 8BitDo's, and adapters by Raphnet, Hyperkin and Mayflash. Not tried on the real ones yet.
+- "Assign buttons" hears every kind of D-pad, and a controller only joins when someone presses something on it.
+- Sharp pictures on 4K screens.
+- When a computer can't run Prong, it says what helps.
+
 ## 1.7.1
 
 - Prong now passes all 4,742 checks of nemu64-test, a program that checks an emulator against what the real console does. Version 1.7.0 failed 38 of them. They were about rare things: filling memory by repetition, unusual addresses, errors right after two jumps in a row, and one flag after a division.

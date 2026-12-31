@@ -73,7 +73,7 @@ jobs:
       matrix:
         include:
           - part: playing
-            tests: plan touch sheets noblob leave sound
+            tests: plan touch keys sheets noblob leave sound
           - part: online and builds
             tests: builds life relay lag
           - part: failures and website
