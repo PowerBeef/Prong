@@ -74,11 +74,12 @@ The first run fetches ares at the commit in `core/ares.commit` and applies `core
 
 ```sh
 npx playwright install chromium
-npm test                    # everything but the last, about 25 minutes on a slow computer
+npm test                    # everything but the last two, about 25 minutes on a slow computer
 npm test -- core            # what needs no browser
 npm test -- sheets lag      # only these
 npm test -- suites          # test programs by others. The first time, this builds one of them, which needs Rust
 npm test -- phone           # the work on an Android phone, on Linux only
+npm test -- desktop         # what draws, and the page in Chrome and Edge as installed, on Windows or a Mac
 ```
 
 GitHub runs all of them with every push. Every night it also builds the core from source and compares it with `core/out`, byte for byte.

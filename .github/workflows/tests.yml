@@ -1,5 +1,5 @@
-# Every push: the page belongs to its sources, the core and the page pass their tests on a software graphics card, and a
-# picture doesn't cost an Android phone more than before.
+# Every push: the page belongs to its sources, the core and the page pass their tests on a software graphics card, Windows
+# and Mac show the same pictures in Chrome and Edge, and a picture doesn't cost an Android phone more than before.
 # On main, a version that is not out yet is then released, with the page as a file to download.
 # Every night: the core is built from source and has to come out as the one in the repository, byte for byte.
 # Only the built-in game and free test programs are used, never a commercial game.
@@ -152,7 +152,7 @@ jobs:
 
   release:
     name: Release
-    needs: [core, suites, page, phone]
+    needs: [core, suites, page, phone, desktop]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -5,7 +5,8 @@
 // desktop.cjs [chrome] [msedge] [safari] [lab]    lab is the browser of the other tests; with --write it notes the screen
 // Without a name: Chrome and Edge, and Safari on a Mac.
 // GitHub's computers have no graphics card. Windows draws with WARP, Microsoft's Direct3D in software, and a Mac with a
-// virtual Metal card, so the speed there says nothing. Safari finds no graphics there: then only the library is looked at.
+// virtual Metal card, so the speed there says nothing. Safari gets no graphics at all on that Mac and doesn't even show
+// plain text. So only its scripts are tested there, and how Prong looks in Safari has to be seen on a real Mac.
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -116,15 +117,15 @@ async function test(name, b) {
     };
     return look().catch(() => '');
   });
-  await wait(3000);
-  fs.writeFileSync(path.join(L.out, `desktop-${name}-library.png`), await b.picture());
-  if (!graphics) {
+  if (graphics) fs.writeFileSync(path.join(L.out, `desktop-${name}-library.png`), await b.picture());
+  else {
     ok('a browser other than Safari has graphics', name == 'safari');
     await b.click('#play');
     const says = () => b.run(() => $('toast').textContent);
     for (let i = 0; i < 40 && !(await says()); i++) await wait(250);
     ok('the page says that there are no graphics', /WebGPU|graphics/.test(await says()), await says());
     console.log('     no graphics here, so no game was started. The page says:', await says());
+    console.log((await b.run(() => Report.device())).map(([what, seen]) => `     ${what}: ${seen}`).join('\n'));
     return;
   }
 
@@ -202,8 +203,6 @@ async function colours(file) {
   return seen.size;
 }
 
-module.exports = { safari, wait, Port };
-if (require.main === module)
 (async () => {
   const mac = process.platform == 'darwin';
   const chosen = process.argv.slice(2).filter(a => !a.startsWith('--'));
