@@ -39,6 +39,8 @@ On a computer you can also [download `prong.html`](https://github.com/PowerBeef/
 
 ### On a computer
 
+![The library and the player in the window of a computer](docs/computer.webp)
+
 | Key | What it does |
 |---|---|
 | Arrows, with <kbd>Shift</kbd> half way | Stick |
@@ -51,6 +53,8 @@ On a computer you can also [download `prong.html`](https://github.com/PowerBeef/
 | <kbd>P</kbd>, <kbd>Tab</kbd> held | Pause, fast forward |
 | <kbd>F2</kbd>, <kbd>F4</kbd> | Save a moment, go back to it |
 | <kbd>M</kbd>, <kbd>+</kbd>, <kbd>−</kbd> | Sound off, louder, quieter |
+
+The bar under the game has the same with the mouse. It disappears after two seconds. In the library and the menus, the arrow keys and <kbd>Enter</kbd> or a controller get you everywhere: A chooses, B goes back, and the View, Create or minus button opens the menu while you play.
 
 Every key can be changed under Controls, and a second player can have keys on the same keyboard. Controllers made like the console's own are known by themselves: Nintendo's for the Switch, 8BitDo's, and the usual adapters. Most of these layouts come from a public list and haven't been tried on the real thing here. "Assign buttons" puts any of them right.
 
@@ -115,6 +119,7 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 | `core/picture` | What saves work for the graphics chip never shows: pictures that are not made again, and drawing programs kept from before |
 | `core/state`, `rollback`, `ports`, `lost` | Kept moments, going back in time, controllers, a graphics device that goes away |
 | `keys` | A computer: the keyboard with its shortcuts and its second player, full screen, the pointer, N64-style controllers, and what someone reads whose browser has no graphics |
+| `wide` | A computer: the library, the menus and the bar under the game in 16 window sizes, files dropped on the window, and moving around with the arrow keys and with a controller, which also works on phones |
 | `failures` | Broken graphics, engines, moments and storage. Nothing good may be lost |
 | `builds` | Names of builds, the report, rooms with two versions |
 | `code` | Translated code and the list of drawing programs, kept from one session to the next; code of another build or damaged code |
@@ -123,7 +128,7 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 | `desktop` | On Windows and a Mac: `core/check`, `core/picture`, `core/lost` and Snapper64 through Direct3D and Metal, and the finished page in the Chrome and Edge that are installed there. Every picture has to be the same as on Linux, dot by dot. Safari draws nothing on GitHub's Mac, so only its scripts are tested |
 | `site` | The website, with its offline copy, at its real address. Needs `openssl` |
 
-After a change that is meant to change them, `core/check`, `core/programs`, `core/suites`, `desktop` and `phone` write new values with `--write`. Set `CHROME` to use another browser. On a computer without a graphics card, `VK_DRIVER_FILES` can point to a software Vulkan driver, and `test/software-gpu.sh` makes a browser that uses it.
+After a change that is meant to change them, `core/check`, `core/programs`, `core/suites`, `desktop` and `phone` write new values with `--write`. `node test/phones.cjs before.html` compares 593 phone and tablet screens of two builds, for changes that are meant for computers only. Set `CHROME` to use another browser. On a computer without a graphics card, `VK_DRIVER_FILES` can point to a software Vulkan driver, and `test/software-gpu.sh` makes a browser that uses it.
 
 The core tests need Node 24 with `--experimental-wasm-jspi` for the way that phones with a recent browser take; `npm test` sees to that.
 

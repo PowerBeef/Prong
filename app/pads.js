@@ -75,6 +75,8 @@ const N64Pads = {
   '289b 0064': '0 1 2 3 4 5 / 6 7 8 9 / 10 11 12 13',
   '06f7 0001': '0 3 9 8 6 7 / 5 1 4 2 / 10 11 12 13', // Adaptoid
 };
+// Some have one more button that no game knows, with a house or two squares on it. It opens the menu.
+const N64Menu = { '057e 2019': ['b12'], '2dc8 3019': ['b10', 'b12'], '2dc8 2869': ['b12'] };
 const onLinux = /Linux|CrOS/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent),
   numbered = /Chrome\//.test(navigator.userAgent) && !onLinux; // gives every axis its number from the USB standard. Others just count them
 const layouts = {};
@@ -85,7 +87,7 @@ function n64Layout(pad) {
     line = (onLinux && N64Pads[id + ' linux']) || N64Pads[id];
   if (!line) return (layouts[pad.id] = undefined);
   const [buttons, c, cross = []] = line.split(' / ').map(part => part.split(' ')),
-    map = { own: true, x: ['a0'], y: ['a1'], up: ['hu'], down: ['hd'], left: ['hl'], right: ['hr'] };
+    map = { own: true, menu: N64Menu[id] || [], x: ['a0'], y: ['a1'], up: ['hu'], down: ['hd'], left: ['hl'], right: ['hr'] };
   ['a', 'b', 'z', 'start', 'l', 'r'].forEach((name, i) => (map[name] = ['b' + buttons[i]]));
   if (c.length == 4) ['cUp', 'cDown', 'cLeft', 'cRight'].forEach((name, i) => (map[name] = ['b' + c[i]]));
   else {
@@ -121,6 +123,7 @@ const Pads = {
     right: ['b15', 'hr'],
     x: ['a0'],
     y: ['a1'],
+    menu: ['b8', 'b16'], // View, Create or minus, and the one with the maker's sign where the system leaves it to the page
   },
   mapFor(pad) {
     return settings.pads[pad.id] || n64Layout(pad) || this.standard;
@@ -181,6 +184,7 @@ const Pads = {
     return (w | stickBits(x, -y)) >>> 0;
   },
   reach: {},
+  hushed: new Set(),
   // Someone has a hand on it. The other numbers of a controller that the browser doesn't know may rest anywhere.
   inUse(pad) {
     const sticks = pad.mapping == 'standard' ? pad.axes : pad.axes.slice(0, 2);
@@ -198,9 +202,18 @@ const Pads = {
         this.ports.push(p.index);
         this.changed?.();
       }
-    const words = [(this.touch | this.keys[0]) >>> 0, this.keys[1], 0, 0];
+    const words = [(this.touch | this.keys[0]) >>> 0, this.keys[1], 0, 0],
+      elsewhere = Steer.scope();
     this.ports.slice(0, 4).forEach((index, n) => {
-      const w = this.word(list.find(p => p.index == index));
+      let w = this.word(list.find(p => p.index == index));
+      // In the library and in a menu a controller moves around there. What closed the menu isn't meant for the game either.
+      if (elsewhere) {
+        this.hushed.add(index);
+        w = 0;
+      } else if (this.hushed.has(index)) {
+        if (w >>> 16) w &= 0xffff;
+        else this.hushed.delete(index);
+      }
       words[n] = (w & 0xffff ? (words[n] & 0xffff0000) | w : words[n] | w) >>> 0;
     });
     words.forEach((w, i) => {

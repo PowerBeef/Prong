@@ -1,6 +1,6 @@
 {
   "name": "prong",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "description": "A Nintendo 64 emulator in one HTML file, built on ares and WebGPU",
   "homepage": "https://powerbeef.github.io/Prong/",

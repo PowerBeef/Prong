@@ -80,7 +80,7 @@ const names = 'a b z start l r cUp cDown cLeft cRight up down left right'.split(
   await p.tapKey('KeyP');
   await p.waitForTimeout(200);
   const hint = await p.evaluate(() => [Player.running, $('hint').textContent]);
-  ok('P pauses and says so', !hint[0] && hint[1] == 'Paused. P goes on.', hint);
+  ok('P pauses and says so', !hint[0] && hint[1] == 'Paused. Press P or click to go on.', hint);
   await p.tapKey('KeyP');
   ok('  and goes on', await p.evaluate(() => Player.running && !$('hint').textContent));
   await p.tapKey('KeyP');
@@ -144,7 +144,7 @@ const names = 'a b z start l r cUp cDown cLeft cRight up down left right'.split(
   ok('its button fills the screen', (await full()) && (await p.getAttribute('#full', 'aria-label')) == 'Leave full screen');
   await p.click('#full');
   await p.waitForTimeout(300);
-  const seen = () => p.evaluate(() => [getComputedStyle($('player')).cursor, getComputedStyle($('openMenu')).opacity]);
+  const seen = () => p.evaluate(() => [getComputedStyle($('player')).cursor, getComputedStyle($('bar')).opacity]);
   await p.mouse.move(600, 400);
   const awake = await seen();
   await p.waitForTimeout(2600);
@@ -209,6 +209,12 @@ const names = 'a b z start l r cUp cDown cLeft cRight up down left right'.split(
     window.matchMedia = q => (q == '(pointer:coarse)' ? { matches: false } : match(q));
   });
   await laptop.play();
+  await laptop.mouse.move(700, 500);
+  await laptop.tap('#hold');
+  await laptop.waitForTimeout(200);
+  const byFinger = await laptop.evaluate(() => [Player.running, $('player').classList.contains('docked')]);
+  await laptop.tap('#hold');
+  ok('a finger on the bar only presses its button', byFinger.join() == 'false,true' && (await laptop.evaluate(() => Player.running)), byFinger);
   const shown = () => laptop.evaluate(() => !$('player').classList.contains('pad'));
   const before = await shown();
   await laptop.touchscreen.tap(700, 400);

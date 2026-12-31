@@ -2,6 +2,7 @@
 const canFull = !isPhone && !!document.fullscreenEnabled;
 // Phones and tablets show the keys once one has been pressed: they can have a keyboard too.
 const hasKeys = () => !isPhone || !!settings.seen.keyboard;
+const savingKeys = () => `${Keys.label(Keys.at('do save'))} and ${Keys.label(Keys.at('do load'))}`;
 const keysInShort = () => ['a', 'b', 'start'].map(b => `${ButtonNames[b]} is ${Keys.label(Keys.at('1 ' + b))}`).join(', ');
 function tellKeys() {
   if (isPhone || settings.seen.keys || Pads.ports.length) return;
@@ -27,7 +28,9 @@ const Shortcuts = {
     if (!Player.running) return;
     await pause();
     Player.held = true;
-    $('hint').textContent = `Paused. ${Keys.label(Keys.at('do pause'))} goes on.`;
+    $('hint').textContent = `Paused. ${Keys.at('do pause') ? `Press ${Keys.label(Keys.at('do pause'))} or click` : 'Click'} to go on.`;
+    stir();
+    showBar();
   },
   fast(down) {
     if (down && Player.speed > 1) return; // the button has it on already
@@ -51,6 +54,7 @@ const Shortcuts = {
   mute() {
     Sound.muted = !Sound.muted;
     Sound.volume();
+    showBar();
     toast(Sound.muted ? 'Sound off.' : 'Sound on.');
   },
   louder: () => louder(0.1),
@@ -61,6 +65,7 @@ function louder(by) {
   Sound.muted = false;
   Sound.volume();
   settings.save();
+  showBar();
   toast(settings.volume ? `Volume ${Math.round(settings.volume * 100)} %` : 'Sound off.');
 }
 
@@ -97,7 +102,8 @@ addEventListener(
     const [who, what] = slot.split(' ');
     if (who != 'do') {
       if (settings.seen.touch) touched(false);
-      return Keys.press(e.code, true);
+      // what was pressed in a menu isn't meant for the game
+      return e.repeat && !Keys.held.has(e.code) ? undefined : Keys.press(e.code, true);
     }
     if (e.repeat && !/louder|quieter/.test(what)) return;
     if (Player.busy && what != 'menu') return;
@@ -119,32 +125,74 @@ async function fullScreen() {
   await navigator.keyboard?.lock?.(['Escape']).catch(() => {});
 }
 document.addEventListener('fullscreenchange', () => {
-  const on = !!document.fullscreenElement;
-  $('full').setAttribute('aria-pressed', on);
-  $('full').setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen');
-  if (!on) navigator.keyboard?.unlock?.();
+  if (!document.fullscreenElement) navigator.keyboard?.unlock?.();
   arrange();
+  showBar();
 });
-$('full').onclick = () => fullScreen().catch(oops);
 $('player').addEventListener('dblclick', e => {
-  if (canFull && $('player').classList.contains('pad') && !touch.editing && !e.target.closest('button')) fullScreen().catch(oops);
+  if (canFull && $('player').classList.contains('docked') && !e.target.closest('#top')) fullScreen().catch(oops);
 });
-$('top').addEventListener('click', e => e.target.closest('button')?.blur()); // or the space bar would press it again
 
-// ---- the pointer, and the buttons with it ----
+// ---- the bar under the game ----
+// It has the buttons that phones have in the corners, and what a computer has room for. Pointing at one shows its key.
+$('full').onclick = () => fullScreen().catch(oops);
+$('hold').onclick = () => Shortcuts.pause().catch(oops);
+$('save').onclick = () => Shortcuts.save().catch(oops);
+$('mute').onclick = () => Shortcuts.mute();
+$('loud').oninput = () => {
+  settings.volume = +$('loud').value;
+  Sound.muted = false;
+  Sound.volume();
+  settings.save();
+  showBar();
+};
+// what keeps the focus would also get the keys that are meant for the game
+$('top').addEventListener('click', e => e.target.closest('button')?.blur());
+$('loud').onchange = $('loud').onpointerup = () => $('loud').blur();
+function showBar() {
+  const silent = Sound.muted || !settings.volume,
+    full = !!document.fullscreenElement;
+  $('player').classList.toggle('online', !!Net.playing);
+  $('playing').textContent = Player.game?.name || '';
+  $('hold').setAttribute('aria-pressed', !!Player.held);
+  $('mute').setAttribute('aria-pressed', silent);
+  $('full').setAttribute('aria-pressed', full);
+  $('full').hidden = !canFull;
+  $('loud').value = silent ? 0 : settings.volume;
+  $('loud').style.setProperty('--at', $('loud').value);
+  for (const [id, text, key] of [
+    ['openMenu', 'Menu', 'menu'],
+    ['hold', Player.held ? 'Go on' : 'Pause', 'pause'],
+    ['fast', 'Fast forward', 'fast'],
+    ['save', 'Save this moment', 'save'],
+    ['mute', silent ? 'Sound on' : 'Sound off', 'mute'],
+    ['full', full ? 'Leave full screen' : 'Full screen'],
+  ]) {
+    const b = $(id),
+      tip = b.querySelector('.tip') || b.appendChild(Object.assign(document.createElement('span'), { className: 'tip' })),
+      name = key ? Keys.at('do ' + key) && Keys.label(Keys.at('do ' + key)) : 'Alt + Enter';
+    b.setAttribute('aria-label', text);
+    tip.innerHTML = `${text}${name ? `<kbd>${esc(name)}</kbd>` : ''}`;
+  }
+}
+
+// ---- the pointer, and the bar with it ----
 let idle;
 function stir() {
-  $('player').classList.remove('idle');
+  const p = $('player');
+  if (p.classList.contains('idle')) showBar();
+  p.classList.remove('idle');
   clearTimeout(idle);
-  if (!isPhone) idle = setTimeout(() => $('player').classList.add('idle'), 2000);
+  if (!isPhone) idle = setTimeout(() => p.classList.toggle('idle', !Player.held), 2000);
 }
 $('player').addEventListener('pointermove', stir);
 $('player').addEventListener(
   'pointerdown',
   e => {
+    const onBar = e.target.closest('#top');
     stir();
-    if (!isPhone && e.pointerType == 'touch') touched(true);
-    if (Player.held && !e.target.closest('button')) run();
+    if (!isPhone && e.pointerType == 'touch' && !onBar) touched(true);
+    if (Player.held && !onBar) run();
   },
   true
 );
@@ -156,6 +204,38 @@ function touched(on) {
   showPads();
   arrange();
 }
+
+// ---- the library on a computer ----
+// Wide windows have the last game on the left and the others on the right. The rest is up to the style sheet.
+if (!isPhone) {
+  document.documentElement.classList.add('desk');
+  $('openSettings').before($('addGame').parentElement); // at the top right, and next to each other for the Tab key
+  $('openSettings').title = 'Settings';
+}
+const dropHere = () => `<button class="drop" data-do="add"><svg viewBox="0 0 200 150" aria-hidden="true">
+  <path d="M14 42C14 18 25 9 48 8 82 6.5 118 6.5 152 8c23 1 34 10 34 34v92c0 8-5 13-13 13H27c-8 0-13-5-13-13z"/>
+  <rect x="33" y="26" width="134" height="100.5" rx="13"/><path d="M100 54v44M78 76h44"/></svg>
+  <strong>Drop your cartridge files here</strong>
+  <small>The files you made from your cartridges: .z64, .n64, .v64 or .zip. They stay on this computer.</small></button>`;
+$('shelf').addEventListener('click', e => e.target.closest('.drop') && pick(addFiles));
+function tellReady() {
+  if (isPhone) return;
+  const seat = p => {
+    const n = Pads.ports.indexOf(p.index),
+      name = `<b>${esc(Pads.nameOf(p))}</b>`;
+    return n < 0 ? `<p><span>${name}: press a button on it</span></p>` : `<p class="on"><span>${name} is player ${n + 1}</span></p>`;
+  };
+  const list = Pads.list().map(seat).join('') || '<p><span>No controller yet. Connect one and press a button.</span></p>';
+  $('ready').innerHTML = `<p class="on"><span>Keyboard ready</span><button class="text">See and change the keys</button></p>${list}`;
+}
+$('ready').addEventListener('click', e => e.target.closest('.text') && keysSheet(null, '1', closeSheet));
+tellReady();
+// Files over the window: it says that they can be let go here.
+function dragged(on) {
+  $('library').classList.toggle('dropping', on);
+}
+addEventListener('dragenter', e => [...(e.dataTransfer?.types || [])].includes('Files') && dragged(true));
+addEventListener('dragleave', e => !e.relatedTarget && dragged(false)); // out of the window
 
 // ---- see and change the keys ----
 // The keys of a usual keyboard, row by row, with their width if it isn't 1. A number is a gap.
@@ -240,7 +320,7 @@ function board(shown, active) {
     })
     .join('')}</svg>`;
 }
-function keysSheet(back, who = '1') {
+function keysSheet(back, who = '1', then = () => controlsSheet(back)) {
   const label = slot => {
     const what = slot.split(' ')[1];
     return Moves[what] || ButtonNames[what] || Does[what];
@@ -301,7 +381,7 @@ function keysSheet(back, who = '1') {
           done: () => {
             sheet.closed = null;
             stop();
-            controlsSheet(back);
+            then();
           },
         }),
       () => {

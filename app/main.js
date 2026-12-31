@@ -37,14 +37,19 @@ const oops = error => {
   toast(error?.message || String(error));
 };
 const isPhone = matchMedia('(pointer:coarse)').matches,
-  isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1);
+  isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1),
+  hasTouch = isPhone || navigator.maxTouchPoints > 0;
+// what this is called, and what people do with a button on it
+const device = isPhone ? 'phone' : 'computer',
+  Click = isPhone ? 'Tap' : 'Click';
 
 function sheet(title, html, bind, closed) {
-  const d = $('sheet');
+  const d = $('sheet'),
+    body = $('sheetBody'),
+    again = d.open && d.querySelector('h2').textContent == title && Steer.place(body);
   if (!d.open) letGo();
   d.classList.remove('wide');
   d.querySelector('h2').textContent = title;
-  const body = $('sheetBody');
   body.innerHTML = html;
   body.onclick = null;
   body.scrollTop = 0;
@@ -54,6 +59,7 @@ function sheet(title, html, bind, closed) {
     d.showModal();
     d.querySelector('h2').focus({ preventScroll: true });
   }
+  Steer.start(again);
   return body;
 }
 $('sheet').addEventListener('close', () => {
@@ -194,16 +200,23 @@ async function showLibrary() {
       <div class="row"><button class="accent" id="play">${resume ? 'Continue' : 'Play'}</button><button id="more">More</button></div></div>`;
   $('slot').querySelector('.cart').onclick = $('play').onclick = () => play(first, { resume: 'auto' }).catch(oops);
   $('more').onclick = () => gameSheet(first);
+  if (!isPhone) $('slot').querySelector('.cart').oncontextmenu = e => (e.preventDefault(), gameSheet(first));
   $('shelf').innerHTML = list
     .slice(1)
     .map((g, i) => `<button data-i="${i + 1}">${cartridge(g)}<span>${esc(g.name)}</span></button>`)
     .join('');
+  for (const b of $('shelf').querySelectorAll('button')) {
+    b.onclick = () => gameSheet(list[b.dataset.i]);
+    if (!isPhone) b.oncontextmenu = e => (e.preventDefault(), b.onclick());
+  }
   if (!games.length)
-    $('shelf').innerHTML =
-      '<p class="hint">Your own cartridges go here. Add the files you made from them (.z64, .n64, .v64 or .zip). They stay on this device.</p>';
-  for (const b of $('shelf').querySelectorAll('button')) b.onclick = () => gameSheet(list[b.dataset.i]);
+    $('shelf').innerHTML = isPhone
+      ? '<p class="hint">Your own cartridges go here. Add the files you made from them (.z64, .n64, .v64 or .zip). They stay on this device.</p>'
+      : dropHere();
+  Steer.home(list);
 }
 function gameSheet(game) {
+  Steer.last = game.id;
   Promise.all([momentOf(game), momentOf(game, 'earlier')])
     .then(all => {
       const [auto, earlier] = all.map(m => (m && opens(m) ? m : null)),
@@ -376,8 +389,8 @@ function unreadable({ file, tried }) {
   const advice = isApple && isPhone ? 'In the Files app, copy it to On My iPhone' : 'Download it to this device';
   sheet(
     "That file couldn't be read",
-    `<p class="lead">Your ${isPhone ? 'phone' : 'device'} didn't hand over ${esc(file.name)}. Usually it is still in
-      ${isApple ? 'iCloud' : 'an online drive'} and not on the ${isPhone ? 'phone' : 'device'} itself, or it was moved after you picked it.</p>
+    `<p class="lead">Your ${device} didn't hand over ${esc(file.name)}. Usually it is still in
+      ${isApple ? 'iCloud' : 'an online drive'} and not on the ${device} itself, or it was moved after you picked it.</p>
       <p class="lead">${advice}, then choose it again.</p>
       <button class="accent" data-do="again" style="width:100%">Choose the file again</button><p></p><details><summary>Details</summary>
       <pre>${esc(tried.join('\n'))}</pre></details>`,
@@ -411,6 +424,7 @@ async function addFiles(files) {
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => {
   e.preventDefault();
+  dragged(false);
   if ($('player').hidden) addFiles([...e.dataTransfer.files]);
 });
 
@@ -670,6 +684,7 @@ const portKinds = () => [0, 1, 2, 3].map(i => (i < Math.max(Pads.second ? 2 : 1,
 Pads.changed = () => {
   showPads();
   arrange();
+  tellReady();
   if (Player.running && !Net.room) Engine.call('ports', { value: portKinds() }).catch(oops);
 };
 async function configure() {
@@ -682,6 +697,7 @@ function run() {
   Player.held = false;
   Player.running = true;
   stir();
+  showBar();
   Engine.send('visible', { value: true });
   Engine.call('start').catch(() => {});
   wakeLock(true);
@@ -772,8 +788,7 @@ async function storeSaves(saves) {
     throw error;
   }
 }
-const device = isPhone ? 'phone' : 'device',
-  because = error => (isFull(error) ? `, because this ${device}'s storage is full` : '');
+const because = error => (isFull(error) ? `, because this ${device}'s storage is full` : '');
 async function leave() {
   const game = Player.game,
     slow = setTimeout(() => {
@@ -941,11 +956,14 @@ function arrange() {
     inset = insets(),
     ratio = settings.aspect == 'fill' ? 16 / 9 : 4 / 3,
     pads = !player.classList.contains('pad'),
-    at = { w, h, inset, cut: cutoutSide(inset), ratio, pads, size: settings.size, full: canFull };
+    bar = !isPhone && !pads,
+    at = { w, h, inset, cut: cutoutSide(inset), ratio, pads, size: settings.size, bar };
   let plan = planLayout(at);
   if (settings.layout[plan.mode]) plan = planLayout({ ...at, custom: settings.layout[plan.mode] });
   player.classList.toggle('deck', !!plan.deck);
   player.classList.toggle('over', plan.over);
+  player.classList.toggle('docked', bar);
+  if (bar) showBar();
   player.dataset.mode = plan.mode;
   $('touch').style.setProperty('--fade', plan.over ? settings.fade : 1);
   if (plan.deck) $('deck').style.top = plan.deck.y + 'px';
@@ -953,12 +971,14 @@ function arrange() {
   for (const [id, n] of [
     ['openMenu', 'menu'],
     ['fast', 'fast'],
-    ['full', 'full'],
   ]) {
     const s = plan.spots[n],
       e = $(id).style;
-    $(id).hidden = !s;
-    if (!s) continue;
+    $(id).hidden = !s && !bar;
+    if (!s) {
+      $(id).removeAttribute('style');
+      continue;
+    }
     e.left = s.x - s.w / 2 + 'px';
     e.top = s.y - s.h / 2 + 'px';
     e.width = s.w + 'px';
@@ -1011,12 +1031,21 @@ document.addEventListener('visibilitychange', async () => {
 });
 function poll() {
   requestAnimationFrame(poll);
-  if (!$('player').hidden || learning) Pads.poll();
+  if (!$('player').hidden || learning || Steer.pads) Pads.poll();
   learning?.();
+  if (Steer.pads) Steer.poll();
 }
 let learning = null;
 addEventListener('gamepadconnected', e => {
+  Steer.pads = true;
+  tellReady();
   toast(`${Pads.nameOf(e.gamepad)} connected. Press a button to use it.`);
+});
+addEventListener('gamepaddisconnected', () => {
+  Steer.pads = Pads.list().length > 0;
+  Steer.rested.clear();
+  Pads.poll();
+  tellReady();
 });
 const warnUnstored = () => toast(`This ${device} didn't store what the game has saved. Prong tries again when you leave the game.`);
 Engine.on = {
@@ -1069,14 +1098,16 @@ async function menu() {
   const back = () => {
     if (!online && Player.game && !Player.running) run();
   };
-  const alone = `<button data-do="states">Save states</button><button data-do="together">Play together online</button>
+  const inFull = !!document.fullscreenElement,
+    key = text => (isPhone ? '' : `<small>${esc(text)}</small>`),
+    alone = `<button data-do="states">Save states${key(savingKeys())}</button><button data-do="together">Play together online</button>
       <button data-do="reset">Restart the game</button>`;
   sheet(
     Player.game?.name || 'Menu',
     `<div class="list pair">
       <button class="accent" data-do="resume">Back to the game</button>${online ? '' : alone}
       <button data-do="controls">Controls</button><button data-do="settings">Settings</button>
-      ${canFull ? `<button data-do="full">${document.fullscreenElement ? 'Leave full screen' : 'Full screen'}</button>` : ''}
+      ${canFull ? `<button data-do="full">${inFull ? 'Leave full screen' : 'Full screen'}${key('Alt + Enter')}</button>` : ''}
       <button data-do="leave">${online ? 'Leave the room' : 'Back to the library'}</button></div>`,
     body =>
       act(body, {
@@ -1105,7 +1136,7 @@ async function menu() {
 async function statesSheet(back) {
   const game = Player.game,
     slots = [1, 2, 3, ...(hasKeys() || (await momentOf(game, 'quick')) ? ['quick'] : [])],
-    keys = `${Keys.label(Keys.at('do save'))} and ${Keys.label(Keys.at('do load'))}`,
+    keys = savingKeys(),
     states = Object.fromEntries(await Promise.all(slots.map(async k => [k, await Store.get('states', game.id + ':' + k)])));
   const body = sheet(
     'Save states',
@@ -1161,27 +1192,23 @@ function controlsSheet(back) {
             )
             .join('')}
       </div>`
-        : '<p>Connect a controller by Bluetooth or cable and press a button on it. It is picked up by itself, and the touch controls step aside.</p>'
+        : `<p>Connect a controller by Bluetooth or cable and press a button on it. It is picked up by itself${
+            hasTouch ? ', and the touch controls step aside' : ''
+          }.</p>`
     }
-    <h3>Touch controls</h3>
-    <div class="set"><span>Show them</span><select id="sTouch"><option value="auto">When no controller is used</option>
-    <option value="always">Always</option><option value="never">Never</option></select></div>
-    <div class="set"><span>Size</span><input type="range" id="sSize" min="0.75" max="1.15" step="0.05"></div><div class="set">
-    <span>Visibility over the picture</span><input type="range" id="sFade" min="0.2" max="1" step="0.05"></div>
-    <div class="set"><span>Keep the stick in one place<small>Otherwise it appears under your thumb</small></span>
-    <input class="switch" type="checkbox" id="sFixed"></div>
-    ${navigator.vibrate ? '<div class="set"><span>Vibrate on press</span><input class="switch" type="checkbox" id="sHaptics"></div>' : ''}
-    ${$('player').hidden ? '' : '<p></p><button data-do="edit" style="width:100%">Move the controls</button>'}
+    ${hasTouch || settings.touch != 'auto' ? touchParts() : ''}
     ${isPhone ? keyboard : ''}`,
     body => {
-      bindSetting('sTouch', 'touch', () => {
-        showPads();
-        arrange();
-      });
-      bindSetting('sSize', 'size', arrange);
-      bindSetting('sFade', 'fade', arrange);
-      bindSetting('sFixed', 'fixedStick');
-      if (navigator.vibrate) bindSetting('sHaptics', 'haptics');
+      if ($('sTouch')) {
+        bindSetting('sTouch', 'touch', () => {
+          showPads();
+          arrange();
+        });
+        bindSetting('sSize', 'size', arrange);
+        bindSetting('sFade', 'fade', arrange);
+        bindSetting('sFixed', 'fixedStick');
+        if (navigator.vibrate) bindSetting('sHaptics', 'haptics');
+      }
       act(body, {
         map: b => learnSheet(+b.dataset.i, back),
         keys: () => keysSheet(back),
@@ -1195,6 +1222,15 @@ function controlsSheet(back) {
     back
   );
 }
+const touchParts = () => `<h3>Touch controls</h3>
+    <div class="set"><span>Show them</span><select id="sTouch"><option value="auto">When no controller is used</option>
+    <option value="always">Always</option><option value="never">Never</option></select></div>
+    <div class="set"><span>Size</span><input type="range" id="sSize" min="0.75" max="1.15" step="0.05"></div><div class="set">
+    <span>Visibility over the picture</span><input type="range" id="sFade" min="0.2" max="1" step="0.05"></div>
+    <div class="set"><span>Keep the stick in one place<small>Otherwise it appears under your thumb</small></span>
+    <input class="switch" type="checkbox" id="sFixed"></div>
+    ${navigator.vibrate ? '<div class="set"><span>Vibrate on press</span><input class="switch" type="checkbox" id="sHaptics"></div>' : ''}
+    ${$('player').hidden ? '' : '<p></p><button data-do="edit" style="width:100%">Move the controls</button>'}`;
 function editTouch(back) {
   $('player').classList.remove('pad');
   arrange();
@@ -1241,7 +1277,7 @@ function learnSheet(index, back) {
   const show = () =>
     sheet(
       'Assign buttons',
-      `<p>Tap a control, then press it on your controller.</p>
+      `<p>${Click} a control, then press it on your controller.</p>
         <div class="learn">${names
           .map(
             n => `<button data-do="pick" data-n="${n}"
@@ -1297,6 +1333,7 @@ function learnSheet(index, back) {
     active = names[names.indexOf(active) + 1] || null;
     show();
   };
+  learning.wants = () => !!active;
   show();
 }
 function bindSetting(id, key, then) {
@@ -1331,12 +1368,12 @@ function settingsSheet(back) {
   const s = Player.stat;
   sheet(
     'Settings',
-    `<h3>Colour of the controls</h3>
+    `<div ${hasTouch ? '' : 'hidden'}><h3>Colour of the controls</h3>
       <div class="swatches">${Shells.map(
         ([id, name, c]) => `<button class="swatch" data-do="shell" data-id="${id}" style="--c:${c}"
       aria-label="${name}" aria-pressed="${settings.shell == id}"></button>`
       ).join('')}
-      </div>
+      </div></div>
     <h3>Picture</h3><div class="set"><span>Look</span><select id="sFilter"><option value="sharp">Sharp pixels</option>
     <option value="smooth">Smooth</option><option value="scanlines">Television lines</option></select></div><div class="set"><span>Shape</span>
     <select id="sAspect"><option value="4:3">As it was (4:3)</option><option value="fill">Stretched (16:9)</option></select></div><div class="set">
@@ -1349,8 +1386,8 @@ function settingsSheet(back) {
     <option value="auto">Automatic</option>${[0, 1, 2, 3, 4, 5, 6].map(n => `<option value="${n}">${n} frame${n == 1 ? '' : 's'}</option>`).join('')}
     </select></div>
     <details><summary>Relay server</summary>
-    <p>Some mobile networks block direct connections. If you have a TURN server, players can meet through it. Write its address, user name and
-    password with spaces between them.</p>
+    <p>Some ${isPhone ? 'mobile ' : ''}networks block direct connections. If you have a TURN server, players can meet through it. Write its
+    address, user name and password with spaces between them.</p>
     <input class="field" id="sRelay" placeholder="turn:example.org:3478 name password" autocapitalize="off" autocomplete="off" spellcheck="false"></details>
     <h3>More</h3><div class="list"><button data-do="controls">Controls</button>
     <button data-do="backup">Save a backup, without the cartridge files</button><button data-do="restore">Load a backup</button>

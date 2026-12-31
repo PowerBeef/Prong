@@ -133,7 +133,7 @@ const Sound = {
     // once a second while a game runs, with how many samples the engine has sent
     if (!this.context) return;
     if (this.context.state != 'running') {
-      if (++this.stuck == 3) toast('Tap the screen to turn the sound on.');
+      if (++this.stuck == 3) toast(isPhone ? 'Tap the screen to turn the sound on.' : 'Click the game to turn the sound on.');
       return;
     }
     this.stuck = 0;
@@ -144,7 +144,7 @@ const Sound = {
   status() {
     const c = this.context;
     if (!c || !this.way) return 'Starts with the first game.';
-    if (c.state != 'running') return 'Waiting for a tap on the game.';
+    if (c.state != 'running') return `Waiting for a ${isPhone ? 'tap' : 'click'} on the game.`;
     if (this.muted) return `Turned off with ${Keys.label(Keys.at('do mute'))}.`;
     if (settings.volume == 0) return 'The volume is at zero.';
     return isPhone ? 'Playing. If you hear nothing, turn up the phone with its volume buttons.' : 'Playing.';

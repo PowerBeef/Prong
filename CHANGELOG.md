@@ -2,6 +2,17 @@
 
 A version is released by itself once its part below is written and it has passed the tests. See "Release it" in the [README](README.md).
 
+## 1.9.0
+
+The look for computers. Phones and tablets look as before.
+
+- A wide library: your last game on the left, all the others on the right, and what you add or do together at the top right. Windows narrower than 1,000 dots keep the single column.
+- One bar under the game with the menu, pause, fast forward, save, volume and full screen. It disappears after two seconds without the mouse. Point at a button and it shows its key.
+- Drop cartridge files anywhere on the library. The right mouse button opens a cartridge's page.
+- The arrow keys move through the library and every menu. So does a controller, on phones too: A chooses, B goes back, and the View, Create or minus button opens the menu of the game.
+- What you press on a controller in a menu doesn't reach the game any more.
+- On a computer, Prong says "click" and leaves out the touch controls, unless it has a touch screen.
+
 ## 1.8.0
 
 For computers. Phones look and play as before.

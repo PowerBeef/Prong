@@ -37,7 +37,7 @@ h1,h2,h3,p{margin:0}
 button,input,select{font:inherit;color:inherit}
 
 /* glass: a hairline of light that is brightest where the light comes from */
-button::before,.mouth::before,dialog::before,#library>footer::before,#toast::before{content:"";position:absolute;inset:0;padding:1px;border-radius:inherit;background:var(--rim);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);pointer-events:none}
+button::before,.mouth::before,dialog::before,#library footer::before,#toast::before{content:"";position:absolute;inset:0;padding:1px;border-radius:inherit;background:var(--rim);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);pointer-events:none}
 button{position:relative;border:0;border-radius:99px;min-height:50px;padding:0 22px;background:rgb(255 255 255/.13);color:var(--ink);font-weight:600;cursor:pointer;touch-action:manipulation;transition:scale .35s cubic-bezier(.3,1.7,.5,1),filter .2s}
 button:active{scale:1.035;filter:brightness(1.22);transition-duration:.08s}button:disabled{opacity:.45}
 button.accent{background:var(--blue);font-size:15px}button.join{background:var(--green)}button.stop{background:var(--red)}
@@ -63,8 +63,8 @@ button svg{width:24px;height:24px;display:block}
 #shelf>button{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:9px;width:100%;min-width:0;text-align:center;transition:scale .35s cubic-bezier(.3,1.7,.5,1)}#shelf>button::before{content:none}#shelf>button:active{scale:.96}#shelf>button:focus-visible{outline:3px solid var(--accent);outline-offset:6px;border-radius:18px}
 #shelf>button .cart{width:100%;max-width:176px;height:auto;flex:none;filter:drop-shadow(0 8px 14px rgb(0 0 0/.3))}#shelf>button span{max-width:100%;font-size:14px;line-height:1.3;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #shelf .hint{grid-column:1/-1;max-width:34ch;margin:10px auto;text-align:center;line-height:1.5;color:rgb(238 240 250/.78)}
-#library>footer{position:fixed;left:max(14px,var(--safe-l));right:max(14px,var(--safe-r));bottom:max(calc(var(--safe-b) - 6px),14px);max-width:440px;margin:auto;display:flex;gap:6px;padding:7px;border-radius:99px;background:var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);box-shadow:0 12px 34px rgb(0 0 0/.42)}
-#library>footer button{flex:1;min-height:52px;padding:0 10px;font-size:15px;white-space:nowrap}#library>footer button:first-child{background:none}#library>footer button:first-child::before{content:none}
+#library footer{position:fixed;left:max(14px,var(--safe-l));right:max(14px,var(--safe-r));bottom:max(calc(var(--safe-b) - 6px),14px);max-width:440px;margin:auto;display:flex;gap:6px;padding:7px;border-radius:99px;background:var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);box-shadow:0 12px 34px rgb(0 0 0/.42)}
+#library footer button{flex:1;min-height:52px;padding:0 10px;font-size:15px;white-space:nowrap}#library footer button:first-child{background:none}#library footer button:first-child::before{content:none}
 .cart{display:block;width:100%}
 @media (orientation:landscape) and (max-height:560px){#slot{grid-template-columns:auto minmax(0,400px);justify-content:center;align-items:center;gap:26px;text-align:left;margin-top:4px}#slot .cart{width:min(28vw,200px)}#slot .mouth{margin:0;width:100%;padding:20px}#slot small{margin-inline:0;max-width:none}#shelf{margin-top:18px}#shelf .hint{margin:0 auto;font-size:14px;text-wrap:balance;max-width:none}}
 
@@ -105,8 +105,6 @@ button svg{width:24px;height:24px;display:block}
 
 #top button::before{content:none}#top button{position:absolute;box-shadow:none;min-height:0;padding:0;display:grid;place-items:center;border-radius:99px;background:#26292c;color:#c3cace}#top button::after{content:"";position:absolute;inset:-7px -4px}#top button svg{width:20px;height:20px}#top button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
 .deck #top button{border-radius:12px;background:color-mix(in srgb,var(--floor) 78%,transparent);color:#fff}.deck #top button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
-/* on a computer: out of the way while nobody moves the mouse */
-#player.pad #top button{transition:opacity .3s}#player.pad.idle{cursor:none}#player.pad.idle #top button{opacity:0}
 .over #top button{opacity:var(--fade,.75);background:rgb(20 22 24/.62);color:#fff}
 #link{position:absolute;translate:-50% 0;font-size:12px;font-weight:600;white-space:nowrap;text-shadow:0 1px 2px #000;pointer-events:none}#link:empty{display:none}
 #edit{position:absolute;left:50%;top:calc(var(--safe-t) + 12px);translate:-50% 0;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;width:min(94vw,560px)}#edit p{width:100%;text-align:center;font-weight:500;text-shadow:0 1px 3px #000}#edit button{min-height:44px;padding:0 16px}
@@ -154,8 +152,71 @@ textarea.field{min-height:92px;padding:12px 18px;resize:none;font-size:14px;line
 .stay{position:sticky;bottom:0;margin:14px 0 0}.stay button:disabled{opacity:1;color:rgb(255 255 255/.5);background:#12402c}.stay button{width:100%;min-height:56px;box-shadow:0 8px 24px rgb(0 0 0/.35)}
 #toast{position:fixed;inset:auto auto calc(var(--safe-b) + 100px) 50%;margin:0;border:0;width:max-content;translate:-50% 0;background:rgb(48 51 68/.72);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);color:#fff;padding:13px 22px;border-radius:26px;font-weight:500;max-width:min(88vw,460px);text-align:center;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9;overflow:visible;box-shadow:0 10px 30px rgb(0 0 0/.4)}#toast.on{opacity:1}
 #player:not([hidden])~#toast{inset:calc(var(--safe-t) + 14px) auto auto 50%}
-@media (orientation:landscape) and (max-height:560px){.list.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}.list.pair .accent{grid-column:1/-1;margin-bottom:4px}.list.pair>button:not(.accent){border-radius:20px;box-shadow:none}}
+@media (orientation:landscape) and (max-height:560px){.list.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}.list.pair .accent{grid-column:1/-1;margin-bottom:4px}.list.pair>button:not(.accent){border-radius:20px;box-shadow:none}.list.pair small{display:none}}
 #library,#sheetBody{scrollbar-width:thin;scrollbar-color:rgb(255 255 255/.25) transparent}
+
+/* A computer: a wide library, one bar under the game, and things that answer to the mouse. None of it is for phones. */
+#side,#rest,#bar{display:contents}#ready,#rest>header,#player:not(.docked) :is(#playing,#hold,#save,#sound,#full){display:none}
+/* what the arrow keys or a controller have chosen */
+.steer :focus{outline:3px solid var(--accent);outline-offset:3px;z-index:1}.steer h2:focus,.steer dialog:focus{outline:none}.steer .list>button:focus{outline-offset:-3px}.steer .set select:focus{outline-offset:-2px;border-radius:14px}
+.steer #shelf>button:focus{outline-offset:6px;border-radius:18px}#shelf>button{scroll-margin:24px 0 110px}#slot button{scroll-margin:320px 0 110px}
+#sheetBody :is(button,select,input,summary){scroll-margin:14px 0}
+kbd{font:600 12px/1.6 Onest,system-ui,sans-serif;display:inline-block;min-width:22px;padding:0 7px;border-radius:7px;background:rgb(255 255 255/.18);text-align:center}
+button.text{all:unset;position:relative;cursor:pointer;font-weight:600;color:#fff;text-decoration:underline;text-decoration-color:rgb(255 255 255/.45);text-underline-offset:4px;border-radius:4px}button.text::before{content:none}button.text:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+
+.desk .accent:not(:disabled):hover{filter:brightness(1.13)}.desk button:active,.desk .accent:not(:disabled):active{filter:brightness(1.22)}
+.desk button:not(.accent,.swatch,.text,.drop,[aria-pressed=true],[aria-selected=true],:disabled):hover{background-color:rgb(255 255 255/.21)}
+.desk .swatch:hover{filter:brightness(1.16)}.desk button.text:hover{text-decoration-color:#fff}.desk .set select{cursor:pointer}.desk .set select:hover{color:#fff}.desk summary:hover{color:#fff}
+.desk #library footer{z-index:4}
+.desk #slot .cart:hover{transform:translateY(-9px)}.desk #slot .cart:active{transform:translateY(10px)}
+.desk #shelf>button .cart{transition:transform .35s cubic-bezier(.3,1.5,.5,1),filter .3s}.desk #shelf>button:hover .cart,.steer #shelf>button:focus .cart{transform:translateY(-6px);filter:drop-shadow(0 16px 20px rgb(0 0 0/.42)) brightness(1.08)}
+
+#shelf>.drop{grid-column:1/-1;gap:8px;margin-top:6px;padding:44px 24px 46px;border:2px dashed rgb(255 255 255/.26);border-radius:36px;background:rgb(255 255 255/.045);transition:background .2s,border-color .2s}#shelf>.drop:hover,.dropping .drop{border-color:rgb(255 255 255/.6);background:rgb(255 255 255/.09)}#shelf>.drop:active{scale:none}#shelf>.drop:focus-visible{border-radius:36px}
+.drop svg{width:116px;height:auto;fill:rgb(255 255 255/.07);stroke:rgb(255 255 255/.55);stroke-width:2.4;stroke-linecap:round;margin-bottom:8px}.drop strong{font:600 19px/1.2 Unbounded,Onest,sans-serif;letter-spacing:-.03em}.drop small{max-width:44ch;text-wrap:balance;font-size:14px;line-height:1.45;color:rgb(238 240 250/.78)}
+#library.dropping::after{content:"Let go to add them";position:fixed;inset:14px;z-index:6;display:grid;place-items:center;border:3px dashed #7fb0ff;border-radius:40px;background:rgb(20 46 110/.62);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);font:600 26px Unbounded,Onest,sans-serif;letter-spacing:-.03em;pointer-events:none}
+
+@media (min-width:1000px){
+.desk #library{padding:0 0 48px;display:grid;grid-template-columns:minmax(40px,1fr) 380px minmax(0,1160px) minmax(40px,1fr);grid-template-rows:98px auto;align-content:start}
+.desk #library>header{grid-area:1/1/3/5;align-self:start;position:sticky;top:0;z-index:3;max-width:none;height:82px;margin:0;padding:0 max(40px,(100% - 1540px)/2);gap:10px}
+.desk #library>header::before{content:"";position:absolute;inset:0 0 -16px;z-index:-1;-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);-webkit-mask:linear-gradient(#000 70%,transparent);mask:linear-gradient(#000 70%,transparent);pointer-events:none}
+.desk #openSettings{width:48px;min-height:48px}
+.desk #library footer{position:static;margin:0 0 0 auto;max-width:none;padding:0;gap:10px;border-radius:0;background:none;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}.desk #library footer::before{content:none}
+.desk #library footer button{flex:none;min-height:48px;padding:0 22px}.desk #library footer button:first-child{background:rgb(255 255 255/.13);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}.desk #library footer button:first-child:hover{background:rgb(255 255 255/.21)}.desk #library footer button:first-child::before{content:""}
+.desk #side{display:block;grid-area:2/2;align-self:start}
+.desk #rest{display:block;grid-area:2/3;padding-left:56px}
+.desk #slot{display:grid;grid-template-columns:none;justify-content:stretch;justify-items:center;gap:0;max-width:none;margin:0;text-align:center}.desk #slot .cart{width:272px}.desk #slot .mouth{width:100%;margin-top:-52px;padding:22px 14px 14px}.desk #slot small{max-width:32ch;margin-inline:auto}
+.desk #ready{display:grid;gap:9px;margin:22px 10px 0;font-size:14px;line-height:1.4;color:rgb(238 240 250/.8)}.desk #ready p{display:flex;align-items:baseline;gap:10px}.desk #ready p::before{content:"";flex:none;width:9px;height:9px;border-radius:9px;background:rgb(255 255 255/.32)}.desk #ready .on::before{background:#3fd17c}.desk #ready b{font-weight:600;color:#fff}.desk #ready button{flex:none}
+.desk #rest>header{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;margin:8px 6px 24px}.desk #rest h2{font-size:22px}.desk #rest>header small{font-size:14px;color:rgb(238 240 250/.74)}
+.desk #shelf{max-width:none;margin:0;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:30px 20px}.desk #shelf>button .cart{max-width:184px}.desk #shelf>button{scroll-margin:112px 0 40px;justify-content:flex-start}
+.desk #shelf>button span{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:15px}
+.desk #shelf>.drop{padding-block:58px 64px}.desk #rest:has(.drop)>header small{display:none}
+.desk #library~#toast{bottom:36px}
+}
+@media (min-width:1000px) and (min-height:600px){.desk #side{position:sticky;top:98px}}
+@media (min-width:1000px) and (max-height:599px){.desk #slot .cart{width:214px}}
+
+/* the bar */
+.docked #touch{display:none}.docked.idle{cursor:none}
+.docked #bar{position:absolute;left:50%;bottom:22px;translate:-50% 0;display:flex;align-items:center;gap:8px;width:min(720px,calc(100% - 24px));padding:9px;border-radius:99px;background:rgb(30 32 46/.66);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);box-shadow:0 14px 40px rgb(0 0 0/.45);transition:opacity .3s,translate .3s}
+.docked #bar::before{content:"";position:absolute;inset:0;padding:1px;border-radius:inherit;background:var(--rim);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);pointer-events:none}
+.docked.idle #bar{opacity:0;translate:-50% 14px;pointer-events:none}
+.docked #bar button{position:relative;flex:none;width:46px;height:46px;border-radius:99px;background:rgb(255 255 255/.12);color:#fff;opacity:1;transition:background .2s,scale .35s cubic-bezier(.3,1.7,.5,1)}.docked #bar button:hover{background:rgb(255 255 255/.25)}.docked #bar button::after{inset:-9px -4px}.docked #bar button svg{width:22px;height:22px;grid-area:1/1}
+.docked #bar #fast[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
+.docked #bar button,.docked #bar #sound{display:grid}.docked #bar [hidden],.docked.online #bar :is(#hold,#fast,#save){display:none!important}
+.docked #playing{display:block;flex:1;margin:0 8px;font:600 15px/1.3 Unbounded,Onest,sans-serif;letter-spacing:-.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#hold svg+svg,#hold[aria-pressed=true] svg:first-child,#full svg+svg,#full[aria-pressed=true] svg:first-child,#mute svg:nth-of-type(3),#mute[aria-pressed=true] svg:nth-of-type(2){display:none}#hold[aria-pressed=true] svg+svg,#full[aria-pressed=true] svg+svg,#mute[aria-pressed=true] svg:nth-of-type(3){display:block}
+.docked #bar #sound{grid-auto-flow:column;align-items:center;gap:4px;margin-right:6px}.docked #bar #mute{background:none}.docked #bar #mute:hover{background:rgb(255 255 255/.18)}
+#loud{appearance:none;-webkit-appearance:none;width:104px;height:30px;margin:0;background:none;cursor:pointer;--track:linear-gradient(#fff,#fff) 0/calc(7px + var(--at)*(100% - 14px)) 100% no-repeat,rgb(255 255 255/.24)}
+#loud::-webkit-slider-runnable-track{height:5px;border-radius:9px;background:var(--track)}#loud::-moz-range-track{height:5px;border-radius:9px;background:var(--track)}
+#loud::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:15px;height:15px;margin-top:-5px;border-radius:50%;background:#fff;box-shadow:0 1px 5px rgb(0 0 0/.45)}#loud::-moz-range-thumb{width:15px;height:15px;border:0;border-radius:50%;background:#fff}
+.tip{position:absolute;left:50%;bottom:calc(100% + 18px);translate:-50% 5px;display:flex;align-items:center;gap:9px;padding:7px 9px 7px 13px;border-radius:14px;background:rgb(22 24 36/.94);box-shadow:0 6px 20px rgb(0 0 0/.4);font:500 14px/1.4 Onest,system-ui,sans-serif;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .15s,translate .15s}.tip:not(:has(kbd)){padding-right:13px}
+button:hover>.tip,button:focus-visible>.tip{opacity:1;translate:-50% 0}#openMenu .tip{left:-6px;translate:0 5px}#full .tip{left:auto;right:-6px;translate:0 5px}#openMenu:hover .tip,#full:hover .tip{translate:0 0}
+@media (max-width:640px){.docked #playing{visibility:hidden;margin:0}}
+@media (max-width:480px){.docked #loud{display:none}.docked #bar{gap:4px}.docked #bar #sound{margin:0}}
+
+/* a big screen that nobody has set to larger letters: everything grows with it */
+@media (min-width:2300px) and (min-height:1200px){.desk :is(#library,dialog,#bar,#toast,#hint){zoom:1.25}}
+@media (min-width:3400px) and (min-height:1800px){.desk :is(#library,dialog,#bar,#toast,#hint){zoom:1.75}}
 </style>
 </head>
 <body>
@@ -166,8 +227,14 @@ textarea.field{min-height:92px;padding:12px 18px;resize:none;font-size:14px;line
     <h1><svg viewBox="6 0 187 64" role="img" aria-label="Prong"><defs><linearGradient id="kb" gradientUnits="userSpaceOnUse" x1="8" y1="2" x2="46" y2="60"><stop stop-color="#7ab4ff"/><stop offset=".45" stop-color="#2f78ff"/><stop offset="1" stop-color="#2257f0"/></linearGradient><linearGradient id="kg" gradientUnits="userSpaceOnUse" x1="8" y1="2" x2="46" y2="60"><stop stop-color="#6df0a6"/><stop offset=".45" stop-color="#1fc76b"/><stop offset="1" stop-color="#0fa75c"/></linearGradient><linearGradient id="ky" gradientUnits="userSpaceOnUse" x1="8" y1="2" x2="46" y2="60"><stop stop-color="#ffe58a"/><stop offset=".45" stop-color="#ffc928"/><stop offset="1" stop-color="#ffab12"/></linearGradient><linearGradient id="kr" gradientUnits="userSpaceOnUse" x1="8" y1="2" x2="46" y2="60"><stop stop-color="#ff8f7d"/><stop offset=".45" stop-color="#ff4a4a"/><stop offset="1" stop-color="#f0304c"/></linearGradient><linearGradient id="ke" gradientUnits="userSpaceOnUse" x1="10" y1="0" x2="50" y2="60"><stop stop-color="#fff" stop-opacity=".9"/><stop offset=".4" stop-color="#fff" stop-opacity=".12"/><stop offset=".75" stop-color="#fff" stop-opacity=".1"/><stop offset="1" stop-color="#fff" stop-opacity=".55"/></linearGradient></defs><path d="M8.30 58.30V27A25.70 25.70 0 1 1 34 52.70A2.70 2.70 0 0 1 34 47.30A20.30 20.30 0 1 0 13.70 27V58.30A2.70 2.70 0 0 1 8.30 58.30z" fill="url(#kb)"/><path d="M8.30 58.30V27A25.70 25.70 0 1 1 34 52.70A2.70 2.70 0 0 1 34 47.30A20.30 20.30 0 1 0 13.70 27V58.30A2.70 2.70 0 0 1 8.30 58.30z" fill="none" stroke="url(#ke)" stroke-width=".55"/><path d="M14.30 54.30V27A19.70 19.70 0 1 1 34 46.70A2.70 2.70 0 0 1 34 41.30A14.30 14.30 0 1 0 19.70 27V54.30A2.70 2.70 0 0 1 14.30 54.30z" fill="url(#kg)"/><path d="M14.30 54.30V27A19.70 19.70 0 1 1 34 46.70A2.70 2.70 0 0 1 34 41.30A14.30 14.30 0 1 0 19.70 27V54.30A2.70 2.70 0 0 1 14.30 54.30z" fill="none" stroke="url(#ke)" stroke-width=".55"/><path d="M20.30 50.30V27A13.70 13.70 0 1 1 34 40.70A2.70 2.70 0 0 1 34 35.30A8.30 8.30 0 1 0 25.70 27V50.30A2.70 2.70 0 0 1 20.30 50.30z" fill="url(#ky)"/><path d="M20.30 50.30V27A13.70 13.70 0 1 1 34 40.70A2.70 2.70 0 0 1 34 35.30A8.30 8.30 0 1 0 25.70 27V50.30A2.70 2.70 0 0 1 20.30 50.30z" fill="none" stroke="url(#ke)" stroke-width=".55"/><circle cx="34" cy="27" r="5.6" fill="url(#kr)"/><circle cx="34" cy="27" r="5.3" fill="none" stroke="url(#ke)" stroke-width=".55"/><path d="M86.92 18Q90.11 18 92.41 19.09Q94.72 20.18 95.95 22.16Q97.18 24.14 97.18 26.77Q97.18 29.41 95.95 31.38Q94.72 33.36 92.41 34.45Q90.11 35.54 86.92 35.54H75.55V30.24H86.57Q88.44 30.24 89.52 29.32Q90.59 28.4 90.59 26.77Q90.59 25.14 89.52 24.22Q88.44 23.3 86.57 23.3H76.14L79.08 20.25V44H72.53V18ZM97.95 24.24H104.47L105.65 31.35V44H99.2V30.83ZM115.08 23.96V29.51Q114.14 29.3 113.22 29.2Q112.3 29.09 111.54 29.09Q109.88 29.09 108.54 29.77Q107.21 30.45 106.43 31.9Q105.65 33.36 105.65 35.68L104.36 34.09Q104.61 31.97 105.16 30.1Q105.72 28.23 106.69 26.79Q107.66 25.35 109.1 24.52Q110.53 23.69 112.58 23.69Q113.17 23.69 113.83 23.75Q114.49 23.82 115.08 23.96ZM128.09 44.55Q124.34 44.55 121.53 43.24Q118.73 41.92 117.17 39.56Q115.61 37.21 115.61 34.12Q115.61 31 117.17 28.66Q118.73 26.32 121.55 25Q124.38 23.69 128.09 23.69Q131.83 23.69 134.65 25Q137.48 26.32 139.04 28.66Q140.6 31 140.6 34.12Q140.6 37.24 139.04 39.58Q137.48 41.92 134.65 43.24Q131.83 44.55 128.09 44.55ZM128.09 39.7Q129.99 39.7 131.33 39.03Q132.66 38.35 133.37 37.1Q134.08 35.85 134.08 34.12Q134.08 32.39 133.37 31.14Q132.66 29.89 131.33 29.21Q129.99 28.54 128.09 28.54Q126.25 28.54 124.9 29.21Q123.54 29.89 122.82 31.14Q122.09 32.39 122.09 34.12Q122.09 35.85 122.82 37.1Q123.54 38.35 124.9 39.03Q126.25 39.7 128.09 39.7ZM141.75 24.24H148.17L149.45 31.94V44H143V30.97ZM156.83 23.69Q159.68 23.69 161.67 24.81Q163.66 25.94 164.72 28.02Q165.78 30.1 165.78 32.98V44H159.33V33.95Q159.33 31.49 158.12 30.22Q156.9 28.95 154.65 28.95Q153.05 28.95 151.89 29.63Q150.73 30.31 150.09 31.54Q149.45 32.77 149.45 34.47L147.4 33.39Q147.79 30.24 149.12 28.09Q150.45 25.94 152.45 24.81Q154.44 23.69 156.83 23.69ZM185.96 39.04V35.68L186.17 34.88V30.31L185.96 29.58V24.24H192.41V38.73Q192.41 42.41 190.73 44.99Q189.05 47.57 186.07 48.92Q183.09 50.27 179.13 50.27Q176.39 50.27 174.09 49.56Q171.78 48.85 169.53 47.43V42.51Q171.65 44.1 173.99 44.81Q176.33 45.53 178.72 45.53Q182.22 45.53 184.09 43.95Q185.96 42.37 185.96 39.04ZM177.23 42.06Q174.45 42.06 172.27 40.91Q170.09 39.77 168.84 37.71Q167.59 35.65 167.59 32.87Q167.59 30.1 168.84 28.04Q170.09 25.97 172.27 24.83Q174.45 23.69 177.23 23.69Q179.31 23.69 181.04 24.33Q182.77 24.97 184.13 26.01Q185.48 27.05 186.41 28.28Q187.35 29.51 187.83 30.74Q188.32 31.97 188.32 32.94Q188.32 34.22 187.56 35.8Q186.79 37.38 185.36 38.8Q183.92 40.22 181.87 41.14Q179.83 42.06 177.23 42.06ZM179.38 37.59Q181.53 37.59 183.22 36.44Q184.92 35.3 186.17 32.87Q184.92 30.41 183.21 29.27Q181.49 28.12 179.38 28.12Q177.75 28.12 176.55 28.71Q175.35 29.3 174.71 30.36Q174.07 31.42 174.07 32.87Q174.07 34.29 174.7 35.35Q175.32 36.41 176.52 37Q177.71 37.59 179.38 37.59Z" fill="#fff"/></svg></h1>
     <button id="openSettings" class="plain" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h9m5 0h2M4 17h2m5 0h9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/><circle cx="15.5" cy="7" r="2.6" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="8.5" cy="17" r="2.6" fill="none" stroke="currentColor" stroke-width="2.4"/></svg></button>
   </header>
-  <section id="slot"></section>
-  <section id="shelf" aria-label="Your cartridges"></section>
+  <div id="side">
+    <section id="slot"></section>
+    <section id="ready" aria-label="What you can play with"></section>
+  </div>
+  <div id="rest">
+    <header><h2>Your cartridges</h2><small>Drop files anywhere in this window to add them</small></header>
+    <section id="shelf" aria-label="Your cartridges"></section>
+  </div>
   <footer>
     <button id="addGame">Add cartridge</button><button id="playTogether" class="accent join">Play together</button>
     <input id="file" type="file" multiple hidden>
@@ -178,13 +245,21 @@ textarea.field{min-height:92px;padding:12px 18px;resize:none;font-size:14px;line
   <div id="stage"><canvas id="screen" width="640" height="480"></canvas><div id="hint" role="status"></div></div>
   <div id="deck"></div>
   <div id="touch"></div>
-  <div id="top"><button id="openMenu" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button><button id="fast" aria-pressed="false" aria-label="Fast forward"><svg viewBox="0 0 24 24"><path d="M4 6l8 6-8 6zM13 6l8 6-8 6z" fill="currentColor"/></svg></button><button id="full" aria-label="Full screen" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M4 9.5V4h5.5M20 9.5V4h-5.5M4 14.5V20h5.5M20 14.5V20h-5.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button><span id="link"></span></div>
+  <div id="top">
+    <div id="bar">
+      <button id="openMenu" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button><strong id="playing"></strong><button id="hold" aria-label="Pause" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M8.5 5.5v13M15.5 5.5v13" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><svg viewBox="0 0 24 24"><path d="M7.5 4.8v14.4L19.5 12z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
+      <button id="fast" aria-pressed="false" aria-label="Fast forward"><svg viewBox="0 0 24 24"><path d="M4 6l8 6-8 6zM13 6l8 6-8 6z" fill="currentColor"/></svg></button><button id="save" aria-label="Save this moment"><svg viewBox="0 0 24 24"><path d="M5 4.5h10.5l3.5 3.5v11.5H5zM8.5 4.5v4.5h6V4.5M8.5 19.5v-6h7v6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button>
+      <span id="sound"><button id="mute" aria-label="Sound" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.2l4.8 4V5.5l-4.8 4z" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><svg viewBox="0 0 24 24"><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.2a8.2 8.2 0 0 1 0 11.6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><svg viewBox="0 0 24 24"><path d="M16 9.5l5 5M21 9.5l-5 5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button><input id="loud" type="range" min="0" max="1" step="0.05" aria-label="Volume"></span>
+      <button id="full" aria-label="Full screen" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M4 9.5V4h5.5M20 9.5V4h-5.5M4 14.5V20h5.5M20 14.5V20h-5.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><svg viewBox="0 0 24 24"><path d="M9.5 4v5.5H4M14.5 4v5.5H20M9.5 20v-5.5H4M14.5 20v-5.5H20" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button>
+    </div>
+    <span id="link"></span>
+  </div>
   <div id="edit" hidden><p>Drag a control to move it.</p><button data-do="smaller">Smaller</button><button data-do="larger">Larger</button><button data-do="reset">Reset</button><button data-do="done" class="accent">Done</button></div>
 </main>
 
 <dialog id="sheet"><form method="dialog"><header><h2 tabindex="-1"></h2><button class="plain" value="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button></header></form><div id="sheetBody"></div></dialog>
 <div id="toast" role="status" popover="manual"></div>
-<script type="application/json" id="build">{"version": "1.8.0", "page": "59ae36c", "engine": "c436cf0", "core": "4455d74", "states": "61003a62", "time": "2026-12-31T09:01Z"}</script>
+<script type="application/json" id="build">{"version": "1.9.0", "page": "b12911f", "engine": "c436cf0", "core": "4455d74", "states": "61003a62", "time": "2026-12-31T21:31Z"}</script>
 <script type="application/json" id="engine-parts">{"page": false, "noJSPI": false}</script>
 <script type="application/json" id="check-sums">{"fields": 1800, "every": 300, "sums": [1964376099, 3457849336, 2982482323, 496502019, 3680436555, 1300537005]}</script>
 <script type="text/plain" id="licences">Prong is built from the work below. Prong's own code may be used under the ISC licence, like ares.
@@ -910,11 +985,11 @@ const Cart = {
 //   tall  - upright phones: picture on top, controls stacked on a deck below it
 //   wide  - unfolded foldables and small tablets: the same deck with the groups side by side
 //   sides - on its side: controls beside the picture, off it wherever the screen is wide enough
-//   none  - a controller or a keyboard is in use: only the picture, and on a computer (full) a button for full screen
+//   none  - a controller or a keyboard is in use: only the picture. On a computer (bar) one bar has all the buttons
 const DeckTall = 326,
   DeckWide = 188,
   MaxUnit = 1.34;
-function planLayout({ w, h, inset = {}, cut = 'none', ratio = 4 / 3, pads = true, size = 1, custom = {}, full = false }) {
+function planLayout({ w, h, inset = {}, cut = 'none', ratio = 4 / 3, pads = true, size = 1, custom = {}, bar = false }) {
   const { top = 0, right = 0, bottom = 0, left = 0 } = inset,
     s = {};
   let mode,
@@ -936,18 +1011,16 @@ function planLayout({ w, h, inset = {}, cut = 'none', ratio = 4 / 3, pads = true
     picture = { x, y, w: pw, h: ph };
     u = 1.1;
     mode = 'none';
+    if (bar) return { mode, u, over, picture, deck, spots: s, base: s };
     if (upright && h - y - ph > 76) {
-      const apart = full ? 64 : 32;
-      put('menu', w / 2 - apart, y + ph + 40, 52, 40);
-      put('fast', w / 2 + (full ? 0 : 32), y + ph + 40, 52, 40);
-      if (full) put('full', w / 2 + 64, y + ph + 40, 52, 40);
+      put('menu', w / 2 - 32, y + ph + 40, 52, 40);
+      put('fast', w / 2 + 32, y + ph + 40, 52, 40);
     } else {
       const at = Math.max(12, left + 6, x / 2 - 24),
         to = Math.max(12, right + 6, x / 2 - 24);
       over = x < 68;
       put('menu', at + 24, Math.max(14, top + 6) + 20, 48, 40);
       put('fast', w - to - 24, Math.max(14, top + 6) + 20, 48, 40);
-      if (full) put('full', over ? w - to - 80 : w - to - 24, Math.max(14, top + 6) + (over ? 20 : 68), 48, 40);
     }
     return { mode, u, over, picture, deck, spots: s, base: s };
   }
@@ -1179,6 +1252,8 @@ const N64Pads = {
   '289b 0064': '0 1 2 3 4 5 / 6 7 8 9 / 10 11 12 13',
   '06f7 0001': '0 3 9 8 6 7 / 5 1 4 2 / 10 11 12 13', // Adaptoid
 };
+// Some have one more button that no game knows, with a house or two squares on it. It opens the menu.
+const N64Menu = { '057e 2019': ['b12'], '2dc8 3019': ['b10', 'b12'], '2dc8 2869': ['b12'] };
 const onLinux = /Linux|CrOS/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent),
   numbered = /Chrome\//.test(navigator.userAgent) && !onLinux; // gives every axis its number from the USB standard. Others just count them
 const layouts = {};
@@ -1189,7 +1264,7 @@ function n64Layout(pad) {
     line = (onLinux && N64Pads[id + ' linux']) || N64Pads[id];
   if (!line) return (layouts[pad.id] = undefined);
   const [buttons, c, cross = []] = line.split(' / ').map(part => part.split(' ')),
-    map = { own: true, x: ['a0'], y: ['a1'], up: ['hu'], down: ['hd'], left: ['hl'], right: ['hr'] };
+    map = { own: true, menu: N64Menu[id] || [], x: ['a0'], y: ['a1'], up: ['hu'], down: ['hd'], left: ['hl'], right: ['hr'] };
   ['a', 'b', 'z', 'start', 'l', 'r'].forEach((name, i) => (map[name] = ['b' + buttons[i]]));
   if (c.length == 4) ['cUp', 'cDown', 'cLeft', 'cRight'].forEach((name, i) => (map[name] = ['b' + c[i]]));
   else {
@@ -1225,6 +1300,7 @@ const Pads = {
     right: ['b15', 'hr'],
     x: ['a0'],
     y: ['a1'],
+    menu: ['b8', 'b16'], // View, Create or minus, and the one with the maker's sign where the system leaves it to the page
   },
   mapFor(pad) {
     return settings.pads[pad.id] || n64Layout(pad) || this.standard;
@@ -1285,6 +1361,7 @@ const Pads = {
     return (w | stickBits(x, -y)) >>> 0;
   },
   reach: {},
+  hushed: new Set(),
   // Someone has a hand on it. The other numbers of a controller that the browser doesn't know may rest anywhere.
   inUse(pad) {
     const sticks = pad.mapping == 'standard' ? pad.axes : pad.axes.slice(0, 2);
@@ -1302,9 +1379,18 @@ const Pads = {
         this.ports.push(p.index);
         this.changed?.();
       }
-    const words = [(this.touch | this.keys[0]) >>> 0, this.keys[1], 0, 0];
+    const words = [(this.touch | this.keys[0]) >>> 0, this.keys[1], 0, 0],
+      elsewhere = Steer.scope();
     this.ports.slice(0, 4).forEach((index, n) => {
-      const w = this.word(list.find(p => p.index == index));
+      let w = this.word(list.find(p => p.index == index));
+      // In the library and in a menu a controller moves around there. What closed the menu isn't meant for the game either.
+      if (elsewhere) {
+        this.hushed.add(index);
+        w = 0;
+      } else if (this.hushed.has(index)) {
+        if (w >>> 16) w &= 0xffff;
+        else this.hushed.delete(index);
+      }
       words[n] = (w & 0xffff ? (words[n] & 0xffff0000) | w : words[n] | w) >>> 0;
     });
     words.forEach((w, i) => {
@@ -2308,7 +2394,7 @@ const Sound = {
     // once a second while a game runs, with how many samples the engine has sent
     if (!this.context) return;
     if (this.context.state != 'running') {
-      if (++this.stuck == 3) toast('Tap the screen to turn the sound on.');
+      if (++this.stuck == 3) toast(isPhone ? 'Tap the screen to turn the sound on.' : 'Click the game to turn the sound on.');
       return;
     }
     this.stuck = 0;
@@ -2319,7 +2405,7 @@ const Sound = {
   status() {
     const c = this.context;
     if (!c || !this.way) return 'Starts with the first game.';
-    if (c.state != 'running') return 'Waiting for a tap on the game.';
+    if (c.state != 'running') return `Waiting for a ${isPhone ? 'tap' : 'click'} on the game.`;
     if (this.muted) return `Turned off with ${Keys.label(Keys.at('do mute'))}.`;
     if (settings.volume == 0) return 'The volume is at zero.';
     return isPhone ? 'Playing. If you hear nothing, turn up the phone with its volume buttons.' : 'Playing.';
@@ -2393,14 +2479,19 @@ const oops = error => {
   toast(error?.message || String(error));
 };
 const isPhone = matchMedia('(pointer:coarse)').matches,
-  isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1);
+  isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1),
+  hasTouch = isPhone || navigator.maxTouchPoints > 0;
+// what this is called, and what people do with a button on it
+const device = isPhone ? 'phone' : 'computer',
+  Click = isPhone ? 'Tap' : 'Click';
 
 function sheet(title, html, bind, closed) {
-  const d = $('sheet');
+  const d = $('sheet'),
+    body = $('sheetBody'),
+    again = d.open && d.querySelector('h2').textContent == title && Steer.place(body);
   if (!d.open) letGo();
   d.classList.remove('wide');
   d.querySelector('h2').textContent = title;
-  const body = $('sheetBody');
   body.innerHTML = html;
   body.onclick = null;
   body.scrollTop = 0;
@@ -2410,6 +2501,7 @@ function sheet(title, html, bind, closed) {
     d.showModal();
     d.querySelector('h2').focus({ preventScroll: true });
   }
+  Steer.start(again);
   return body;
 }
 $('sheet').addEventListener('close', () => {
@@ -2550,16 +2642,23 @@ async function showLibrary() {
       <div class="row"><button class="accent" id="play">${resume ? 'Continue' : 'Play'}</button><button id="more">More</button></div></div>`;
   $('slot').querySelector('.cart').onclick = $('play').onclick = () => play(first, { resume: 'auto' }).catch(oops);
   $('more').onclick = () => gameSheet(first);
+  if (!isPhone) $('slot').querySelector('.cart').oncontextmenu = e => (e.preventDefault(), gameSheet(first));
   $('shelf').innerHTML = list
     .slice(1)
     .map((g, i) => `<button data-i="${i + 1}">${cartridge(g)}<span>${esc(g.name)}</span></button>`)
     .join('');
+  for (const b of $('shelf').querySelectorAll('button')) {
+    b.onclick = () => gameSheet(list[b.dataset.i]);
+    if (!isPhone) b.oncontextmenu = e => (e.preventDefault(), b.onclick());
+  }
   if (!games.length)
-    $('shelf').innerHTML =
-      '<p class="hint">Your own cartridges go here. Add the files you made from them (.z64, .n64, .v64 or .zip). They stay on this device.</p>';
-  for (const b of $('shelf').querySelectorAll('button')) b.onclick = () => gameSheet(list[b.dataset.i]);
+    $('shelf').innerHTML = isPhone
+      ? '<p class="hint">Your own cartridges go here. Add the files you made from them (.z64, .n64, .v64 or .zip). They stay on this device.</p>'
+      : dropHere();
+  Steer.home(list);
 }
 function gameSheet(game) {
+  Steer.last = game.id;
   Promise.all([momentOf(game), momentOf(game, 'earlier')])
     .then(all => {
       const [auto, earlier] = all.map(m => (m && opens(m) ? m : null)),
@@ -2732,8 +2831,8 @@ function unreadable({ file, tried }) {
   const advice = isApple && isPhone ? 'In the Files app, copy it to On My iPhone' : 'Download it to this device';
   sheet(
     "That file couldn't be read",
-    `<p class="lead">Your ${isPhone ? 'phone' : 'device'} didn't hand over ${esc(file.name)}. Usually it is still in
-      ${isApple ? 'iCloud' : 'an online drive'} and not on the ${isPhone ? 'phone' : 'device'} itself, or it was moved after you picked it.</p>
+    `<p class="lead">Your ${device} didn't hand over ${esc(file.name)}. Usually it is still in
+      ${isApple ? 'iCloud' : 'an online drive'} and not on the ${device} itself, or it was moved after you picked it.</p>
       <p class="lead">${advice}, then choose it again.</p>
       <button class="accent" data-do="again" style="width:100%">Choose the file again</button><p></p><details><summary>Details</summary>
       <pre>${esc(tried.join('\n'))}</pre></details>`,
@@ -2767,6 +2866,7 @@ async function addFiles(files) {
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => {
   e.preventDefault();
+  dragged(false);
   if ($('player').hidden) addFiles([...e.dataTransfer.files]);
 });
 
@@ -3026,6 +3126,7 @@ const portKinds = () => [0, 1, 2, 3].map(i => (i < Math.max(Pads.second ? 2 : 1,
 Pads.changed = () => {
   showPads();
   arrange();
+  tellReady();
   if (Player.running && !Net.room) Engine.call('ports', { value: portKinds() }).catch(oops);
 };
 async function configure() {
@@ -3038,6 +3139,7 @@ function run() {
   Player.held = false;
   Player.running = true;
   stir();
+  showBar();
   Engine.send('visible', { value: true });
   Engine.call('start').catch(() => {});
   wakeLock(true);
@@ -3128,8 +3230,7 @@ async function storeSaves(saves) {
     throw error;
   }
 }
-const device = isPhone ? 'phone' : 'device',
-  because = error => (isFull(error) ? `, because this ${device}'s storage is full` : '');
+const because = error => (isFull(error) ? `, because this ${device}'s storage is full` : '');
 async function leave() {
   const game = Player.game,
     slow = setTimeout(() => {
@@ -3297,11 +3398,14 @@ function arrange() {
     inset = insets(),
     ratio = settings.aspect == 'fill' ? 16 / 9 : 4 / 3,
     pads = !player.classList.contains('pad'),
-    at = { w, h, inset, cut: cutoutSide(inset), ratio, pads, size: settings.size, full: canFull };
+    bar = !isPhone && !pads,
+    at = { w, h, inset, cut: cutoutSide(inset), ratio, pads, size: settings.size, bar };
   let plan = planLayout(at);
   if (settings.layout[plan.mode]) plan = planLayout({ ...at, custom: settings.layout[plan.mode] });
   player.classList.toggle('deck', !!plan.deck);
   player.classList.toggle('over', plan.over);
+  player.classList.toggle('docked', bar);
+  if (bar) showBar();
   player.dataset.mode = plan.mode;
   $('touch').style.setProperty('--fade', plan.over ? settings.fade : 1);
   if (plan.deck) $('deck').style.top = plan.deck.y + 'px';
@@ -3309,12 +3413,14 @@ function arrange() {
   for (const [id, n] of [
     ['openMenu', 'menu'],
     ['fast', 'fast'],
-    ['full', 'full'],
   ]) {
     const s = plan.spots[n],
       e = $(id).style;
-    $(id).hidden = !s;
-    if (!s) continue;
+    $(id).hidden = !s && !bar;
+    if (!s) {
+      $(id).removeAttribute('style');
+      continue;
+    }
     e.left = s.x - s.w / 2 + 'px';
     e.top = s.y - s.h / 2 + 'px';
     e.width = s.w + 'px';
@@ -3367,12 +3473,21 @@ document.addEventListener('visibilitychange', async () => {
 });
 function poll() {
   requestAnimationFrame(poll);
-  if (!$('player').hidden || learning) Pads.poll();
+  if (!$('player').hidden || learning || Steer.pads) Pads.poll();
   learning?.();
+  if (Steer.pads) Steer.poll();
 }
 let learning = null;
 addEventListener('gamepadconnected', e => {
+  Steer.pads = true;
+  tellReady();
   toast(`${Pads.nameOf(e.gamepad)} connected. Press a button to use it.`);
+});
+addEventListener('gamepaddisconnected', () => {
+  Steer.pads = Pads.list().length > 0;
+  Steer.rested.clear();
+  Pads.poll();
+  tellReady();
 });
 const warnUnstored = () => toast(`This ${device} didn't store what the game has saved. Prong tries again when you leave the game.`);
 Engine.on = {
@@ -3425,14 +3540,16 @@ async function menu() {
   const back = () => {
     if (!online && Player.game && !Player.running) run();
   };
-  const alone = `<button data-do="states">Save states</button><button data-do="together">Play together online</button>
+  const inFull = !!document.fullscreenElement,
+    key = text => (isPhone ? '' : `<small>${esc(text)}</small>`),
+    alone = `<button data-do="states">Save states${key(savingKeys())}</button><button data-do="together">Play together online</button>
       <button data-do="reset">Restart the game</button>`;
   sheet(
     Player.game?.name || 'Menu',
     `<div class="list pair">
       <button class="accent" data-do="resume">Back to the game</button>${online ? '' : alone}
       <button data-do="controls">Controls</button><button data-do="settings">Settings</button>
-      ${canFull ? `<button data-do="full">${document.fullscreenElement ? 'Leave full screen' : 'Full screen'}</button>` : ''}
+      ${canFull ? `<button data-do="full">${inFull ? 'Leave full screen' : 'Full screen'}${key('Alt + Enter')}</button>` : ''}
       <button data-do="leave">${online ? 'Leave the room' : 'Back to the library'}</button></div>`,
     body =>
       act(body, {
@@ -3461,7 +3578,7 @@ async function menu() {
 async function statesSheet(back) {
   const game = Player.game,
     slots = [1, 2, 3, ...(hasKeys() || (await momentOf(game, 'quick')) ? ['quick'] : [])],
-    keys = `${Keys.label(Keys.at('do save'))} and ${Keys.label(Keys.at('do load'))}`,
+    keys = savingKeys(),
     states = Object.fromEntries(await Promise.all(slots.map(async k => [k, await Store.get('states', game.id + ':' + k)])));
   const body = sheet(
     'Save states',
@@ -3517,27 +3634,23 @@ function controlsSheet(back) {
             )
             .join('')}
       </div>`
-        : '<p>Connect a controller by Bluetooth or cable and press a button on it. It is picked up by itself, and the touch controls step aside.</p>'
+        : `<p>Connect a controller by Bluetooth or cable and press a button on it. It is picked up by itself${
+            hasTouch ? ', and the touch controls step aside' : ''
+          }.</p>`
     }
-    <h3>Touch controls</h3>
-    <div class="set"><span>Show them</span><select id="sTouch"><option value="auto">When no controller is used</option>
-    <option value="always">Always</option><option value="never">Never</option></select></div>
-    <div class="set"><span>Size</span><input type="range" id="sSize" min="0.75" max="1.15" step="0.05"></div><div class="set">
-    <span>Visibility over the picture</span><input type="range" id="sFade" min="0.2" max="1" step="0.05"></div>
-    <div class="set"><span>Keep the stick in one place<small>Otherwise it appears under your thumb</small></span>
-    <input class="switch" type="checkbox" id="sFixed"></div>
-    ${navigator.vibrate ? '<div class="set"><span>Vibrate on press</span><input class="switch" type="checkbox" id="sHaptics"></div>' : ''}
-    ${$('player').hidden ? '' : '<p></p><button data-do="edit" style="width:100%">Move the controls</button>'}
+    ${hasTouch || settings.touch != 'auto' ? touchParts() : ''}
     ${isPhone ? keyboard : ''}`,
     body => {
-      bindSetting('sTouch', 'touch', () => {
-        showPads();
-        arrange();
-      });
-      bindSetting('sSize', 'size', arrange);
-      bindSetting('sFade', 'fade', arrange);
-      bindSetting('sFixed', 'fixedStick');
-      if (navigator.vibrate) bindSetting('sHaptics', 'haptics');
+      if ($('sTouch')) {
+        bindSetting('sTouch', 'touch', () => {
+          showPads();
+          arrange();
+        });
+        bindSetting('sSize', 'size', arrange);
+        bindSetting('sFade', 'fade', arrange);
+        bindSetting('sFixed', 'fixedStick');
+        if (navigator.vibrate) bindSetting('sHaptics', 'haptics');
+      }
       act(body, {
         map: b => learnSheet(+b.dataset.i, back),
         keys: () => keysSheet(back),
@@ -3551,6 +3664,15 @@ function controlsSheet(back) {
     back
   );
 }
+const touchParts = () => `<h3>Touch controls</h3>
+    <div class="set"><span>Show them</span><select id="sTouch"><option value="auto">When no controller is used</option>
+    <option value="always">Always</option><option value="never">Never</option></select></div>
+    <div class="set"><span>Size</span><input type="range" id="sSize" min="0.75" max="1.15" step="0.05"></div><div class="set">
+    <span>Visibility over the picture</span><input type="range" id="sFade" min="0.2" max="1" step="0.05"></div>
+    <div class="set"><span>Keep the stick in one place<small>Otherwise it appears under your thumb</small></span>
+    <input class="switch" type="checkbox" id="sFixed"></div>
+    ${navigator.vibrate ? '<div class="set"><span>Vibrate on press</span><input class="switch" type="checkbox" id="sHaptics"></div>' : ''}
+    ${$('player').hidden ? '' : '<p></p><button data-do="edit" style="width:100%">Move the controls</button>'}`;
 function editTouch(back) {
   $('player').classList.remove('pad');
   arrange();
@@ -3597,7 +3719,7 @@ function learnSheet(index, back) {
   const show = () =>
     sheet(
       'Assign buttons',
-      `<p>Tap a control, then press it on your controller.</p>
+      `<p>${Click} a control, then press it on your controller.</p>
         <div class="learn">${names
           .map(
             n => `<button data-do="pick" data-n="${n}"
@@ -3653,6 +3775,7 @@ function learnSheet(index, back) {
     active = names[names.indexOf(active) + 1] || null;
     show();
   };
+  learning.wants = () => !!active;
   show();
 }
 function bindSetting(id, key, then) {
@@ -3687,12 +3810,12 @@ function settingsSheet(back) {
   const s = Player.stat;
   sheet(
     'Settings',
-    `<h3>Colour of the controls</h3>
+    `<div ${hasTouch ? '' : 'hidden'}><h3>Colour of the controls</h3>
       <div class="swatches">${Shells.map(
         ([id, name, c]) => `<button class="swatch" data-do="shell" data-id="${id}" style="--c:${c}"
       aria-label="${name}" aria-pressed="${settings.shell == id}"></button>`
       ).join('')}
-      </div>
+      </div></div>
     <h3>Picture</h3><div class="set"><span>Look</span><select id="sFilter"><option value="sharp">Sharp pixels</option>
     <option value="smooth">Smooth</option><option value="scanlines">Television lines</option></select></div><div class="set"><span>Shape</span>
     <select id="sAspect"><option value="4:3">As it was (4:3)</option><option value="fill">Stretched (16:9)</option></select></div><div class="set">
@@ -3705,8 +3828,8 @@ function settingsSheet(back) {
     <option value="auto">Automatic</option>${[0, 1, 2, 3, 4, 5, 6].map(n => `<option value="${n}">${n} frame${n == 1 ? '' : 's'}</option>`).join('')}
     </select></div>
     <details><summary>Relay server</summary>
-    <p>Some mobile networks block direct connections. If you have a TURN server, players can meet through it. Write its address, user name and
-    password with spaces between them.</p>
+    <p>Some ${isPhone ? 'mobile ' : ''}networks block direct connections. If you have a TURN server, players can meet through it. Write its
+    address, user name and password with spaces between them.</p>
     <input class="field" id="sRelay" placeholder="turn:example.org:3478 name password" autocapitalize="off" autocomplete="off" spellcheck="false"></details>
     <h3>More</h3><div class="list"><button data-do="controls">Controls</button>
     <button data-do="backup">Save a backup, without the cartridge files</button><button data-do="restore">Load a backup</button>
@@ -3775,6 +3898,7 @@ async function restore(file) {
 const canFull = !isPhone && !!document.fullscreenEnabled;
 // Phones and tablets show the keys once one has been pressed: they can have a keyboard too.
 const hasKeys = () => !isPhone || !!settings.seen.keyboard;
+const savingKeys = () => `${Keys.label(Keys.at('do save'))} and ${Keys.label(Keys.at('do load'))}`;
 const keysInShort = () => ['a', 'b', 'start'].map(b => `${ButtonNames[b]} is ${Keys.label(Keys.at('1 ' + b))}`).join(', ');
 function tellKeys() {
   if (isPhone || settings.seen.keys || Pads.ports.length) return;
@@ -3800,7 +3924,9 @@ const Shortcuts = {
     if (!Player.running) return;
     await pause();
     Player.held = true;
-    $('hint').textContent = `Paused. ${Keys.label(Keys.at('do pause'))} goes on.`;
+    $('hint').textContent = `Paused. ${Keys.at('do pause') ? `Press ${Keys.label(Keys.at('do pause'))} or click` : 'Click'} to go on.`;
+    stir();
+    showBar();
   },
   fast(down) {
     if (down && Player.speed > 1) return; // the button has it on already
@@ -3824,6 +3950,7 @@ const Shortcuts = {
   mute() {
     Sound.muted = !Sound.muted;
     Sound.volume();
+    showBar();
     toast(Sound.muted ? 'Sound off.' : 'Sound on.');
   },
   louder: () => louder(0.1),
@@ -3834,6 +3961,7 @@ function louder(by) {
   Sound.muted = false;
   Sound.volume();
   settings.save();
+  showBar();
   toast(settings.volume ? `Volume ${Math.round(settings.volume * 100)} %` : 'Sound off.');
 }
 
@@ -3870,7 +3998,8 @@ addEventListener(
     const [who, what] = slot.split(' ');
     if (who != 'do') {
       if (settings.seen.touch) touched(false);
-      return Keys.press(e.code, true);
+      // what was pressed in a menu isn't meant for the game
+      return e.repeat && !Keys.held.has(e.code) ? undefined : Keys.press(e.code, true);
     }
     if (e.repeat && !/louder|quieter/.test(what)) return;
     if (Player.busy && what != 'menu') return;
@@ -3892,32 +4021,74 @@ async function fullScreen() {
   await navigator.keyboard?.lock?.(['Escape']).catch(() => {});
 }
 document.addEventListener('fullscreenchange', () => {
-  const on = !!document.fullscreenElement;
-  $('full').setAttribute('aria-pressed', on);
-  $('full').setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen');
-  if (!on) navigator.keyboard?.unlock?.();
+  if (!document.fullscreenElement) navigator.keyboard?.unlock?.();
   arrange();
+  showBar();
 });
-$('full').onclick = () => fullScreen().catch(oops);
 $('player').addEventListener('dblclick', e => {
-  if (canFull && $('player').classList.contains('pad') && !touch.editing && !e.target.closest('button')) fullScreen().catch(oops);
+  if (canFull && $('player').classList.contains('docked') && !e.target.closest('#top')) fullScreen().catch(oops);
 });
-$('top').addEventListener('click', e => e.target.closest('button')?.blur()); // or the space bar would press it again
 
-// ---- the pointer, and the buttons with it ----
+// ---- the bar under the game ----
+// It has the buttons that phones have in the corners, and what a computer has room for. Pointing at one shows its key.
+$('full').onclick = () => fullScreen().catch(oops);
+$('hold').onclick = () => Shortcuts.pause().catch(oops);
+$('save').onclick = () => Shortcuts.save().catch(oops);
+$('mute').onclick = () => Shortcuts.mute();
+$('loud').oninput = () => {
+  settings.volume = +$('loud').value;
+  Sound.muted = false;
+  Sound.volume();
+  settings.save();
+  showBar();
+};
+// what keeps the focus would also get the keys that are meant for the game
+$('top').addEventListener('click', e => e.target.closest('button')?.blur());
+$('loud').onchange = $('loud').onpointerup = () => $('loud').blur();
+function showBar() {
+  const silent = Sound.muted || !settings.volume,
+    full = !!document.fullscreenElement;
+  $('player').classList.toggle('online', !!Net.playing);
+  $('playing').textContent = Player.game?.name || '';
+  $('hold').setAttribute('aria-pressed', !!Player.held);
+  $('mute').setAttribute('aria-pressed', silent);
+  $('full').setAttribute('aria-pressed', full);
+  $('full').hidden = !canFull;
+  $('loud').value = silent ? 0 : settings.volume;
+  $('loud').style.setProperty('--at', $('loud').value);
+  for (const [id, text, key] of [
+    ['openMenu', 'Menu', 'menu'],
+    ['hold', Player.held ? 'Go on' : 'Pause', 'pause'],
+    ['fast', 'Fast forward', 'fast'],
+    ['save', 'Save this moment', 'save'],
+    ['mute', silent ? 'Sound on' : 'Sound off', 'mute'],
+    ['full', full ? 'Leave full screen' : 'Full screen'],
+  ]) {
+    const b = $(id),
+      tip = b.querySelector('.tip') || b.appendChild(Object.assign(document.createElement('span'), { className: 'tip' })),
+      name = key ? Keys.at('do ' + key) && Keys.label(Keys.at('do ' + key)) : 'Alt + Enter';
+    b.setAttribute('aria-label', text);
+    tip.innerHTML = `${text}${name ? `<kbd>${esc(name)}</kbd>` : ''}`;
+  }
+}
+
+// ---- the pointer, and the bar with it ----
 let idle;
 function stir() {
-  $('player').classList.remove('idle');
+  const p = $('player');
+  if (p.classList.contains('idle')) showBar();
+  p.classList.remove('idle');
   clearTimeout(idle);
-  if (!isPhone) idle = setTimeout(() => $('player').classList.add('idle'), 2000);
+  if (!isPhone) idle = setTimeout(() => p.classList.toggle('idle', !Player.held), 2000);
 }
 $('player').addEventListener('pointermove', stir);
 $('player').addEventListener(
   'pointerdown',
   e => {
+    const onBar = e.target.closest('#top');
     stir();
-    if (!isPhone && e.pointerType == 'touch') touched(true);
-    if (Player.held && !e.target.closest('button')) run();
+    if (!isPhone && e.pointerType == 'touch' && !onBar) touched(true);
+    if (Player.held && !onBar) run();
   },
   true
 );
@@ -3929,6 +4100,38 @@ function touched(on) {
   showPads();
   arrange();
 }
+
+// ---- the library on a computer ----
+// Wide windows have the last game on the left and the others on the right. The rest is up to the style sheet.
+if (!isPhone) {
+  document.documentElement.classList.add('desk');
+  $('openSettings').before($('addGame').parentElement); // at the top right, and next to each other for the Tab key
+  $('openSettings').title = 'Settings';
+}
+const dropHere = () => `<button class="drop" data-do="add"><svg viewBox="0 0 200 150" aria-hidden="true">
+  <path d="M14 42C14 18 25 9 48 8 82 6.5 118 6.5 152 8c23 1 34 10 34 34v92c0 8-5 13-13 13H27c-8 0-13-5-13-13z"/>
+  <rect x="33" y="26" width="134" height="100.5" rx="13"/><path d="M100 54v44M78 76h44"/></svg>
+  <strong>Drop your cartridge files here</strong>
+  <small>The files you made from your cartridges: .z64, .n64, .v64 or .zip. They stay on this computer.</small></button>`;
+$('shelf').addEventListener('click', e => e.target.closest('.drop') && pick(addFiles));
+function tellReady() {
+  if (isPhone) return;
+  const seat = p => {
+    const n = Pads.ports.indexOf(p.index),
+      name = `<b>${esc(Pads.nameOf(p))}</b>`;
+    return n < 0 ? `<p><span>${name}: press a button on it</span></p>` : `<p class="on"><span>${name} is player ${n + 1}</span></p>`;
+  };
+  const list = Pads.list().map(seat).join('') || '<p><span>No controller yet. Connect one and press a button.</span></p>';
+  $('ready').innerHTML = `<p class="on"><span>Keyboard ready</span><button class="text">See and change the keys</button></p>${list}`;
+}
+$('ready').addEventListener('click', e => e.target.closest('.text') && keysSheet(null, '1', closeSheet));
+tellReady();
+// Files over the window: it says that they can be let go here.
+function dragged(on) {
+  $('library').classList.toggle('dropping', on);
+}
+addEventListener('dragenter', e => [...(e.dataTransfer?.types || [])].includes('Files') && dragged(true));
+addEventListener('dragleave', e => !e.relatedTarget && dragged(false)); // out of the window
 
 // ---- see and change the keys ----
 // The keys of a usual keyboard, row by row, with their width if it isn't 1. A number is a gap.
@@ -4013,7 +4216,7 @@ function board(shown, active) {
     })
     .join('')}</svg>`;
 }
-function keysSheet(back, who = '1') {
+function keysSheet(back, who = '1', then = () => controlsSheet(back)) {
   const label = slot => {
     const what = slot.split(' ')[1];
     return Moves[what] || ButtonNames[what] || Does[what];
@@ -4074,7 +4277,7 @@ function keysSheet(back, who = '1') {
           done: () => {
             sheet.closed = null;
             stop();
-            controlsSheet(back);
+            then();
           },
         }),
       () => {
@@ -4142,6 +4345,188 @@ function watchSpeed(m) {
   settings.save();
   toast("The graphics chip can't keep up. What may help is in Settings, under How Prong runs here.");
 }
+
+// ---- moving around in the library and the menus, with the arrow keys or a controller ----
+// Where to go is a matter of where things are on the screen, so every page has it without doing anything for it.
+const Steer = {
+  pads: false, // whether a controller is there to be asked
+  on: false, // whether someone moves around this way. What is chosen shows then, until the mouse moves
+  last: null, // the cartridge that was opened last
+  before: new Set(),
+  rested: new Set(), // controllers whose stick has been in the middle. A throttle or a pedal may never be there
+  next: 0,
+  scope: () => ($('sheet').open ? $('sheet') : $('player').hidden ? $('library') : null),
+  stops: scope =>
+    [...scope.querySelectorAll('button,select,input:not([type=file]),textarea,summary')].filter(e => !e.disabled && e.checkVisibility()),
+  light(on) {
+    this.on = on;
+    document.documentElement.classList.toggle('steer', on);
+  },
+  to(e) {
+    if (!e) return;
+    e.focus({ preventScroll: true });
+    e.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  },
+  first(scope) {
+    if (scope == $('library')) return $('play');
+    const stops = this.stops($('sheetBody'));
+    return stops.find(e => e.matches('.list .accent')) || stops[0] || this.stops(scope)[0];
+  },
+  // The nearest one that way. Being off to the side counts more than being far.
+  go(x, y) {
+    const scope = this.scope(),
+      stops = this.stops(scope),
+      here = document.activeElement;
+    this.light(true);
+    if (!stops.includes(here)) return this.to(this.first(scope));
+    const a = here.getBoundingClientRect(),
+      foot = $('addGame').parentElement,
+      // on phones it floats over the cartridges, but comes after them
+      later = getComputedStyle(foot).position == 'fixed' && !foot.contains(here) ? foot : null,
+      apart = (a0, a1, b0, b1) => Math.max(b0 - a1, a0 - b1), // below zero: that much of them is side by side
+      far = e => {
+        const b = e.getBoundingClientRect(),
+          dx = (b.left + b.right - a.left - a.right) / 2,
+          dy = (b.top + b.bottom - a.top - a.bottom) / 2,
+          wide = apart(a.left, a.right, b.left, b.right),
+          high = apart(a.top, a.bottom, b.top, b.bottom),
+          [ahead, along, aside, off] = x ? [dx * x, wide, high, dy] : [dy * y, high, wide, dx];
+        return ahead < 1 || along < -2 ? Infinity : along + Math.max(0, aside) * 4 + Math.abs(off) * 0.3 + (later?.contains(e) ? 1e5 : 0);
+      };
+    let best = null,
+      least = Infinity;
+    for (const e of stops) {
+      const d = e == here ? Infinity : far(e);
+      if (d < least - 1) [best, least] = [e, d]; // of two that are as near, the first
+    }
+    this.to(best);
+  },
+  // One step in a list or on a slider. False if there is nothing to turn.
+  turn(e, by) {
+    if (e?.type == 'range') {
+      const v = +e.value;
+      by > 0 ? e.stepUp() : e.stepDown();
+      if (+e.value != v) e.dispatchEvent(new Event('input', { bubbles: true }));
+    } else if (e?.tagName == 'SELECT') {
+      const i = e.selectedIndex + by;
+      if (i < 0 || i >= e.options.length) return true;
+      e.selectedIndex = i;
+      e.dispatchEvent(new Event('change', { bubbles: true }));
+    } else return false;
+    return true;
+  },
+  // A page that draws itself again has new buttons. This remembers which one was chosen, and start() finds it.
+  place(body) {
+    const e = document.activeElement;
+    if (!body.contains(e)) return true;
+    return { id: e.id, data: JSON.stringify(e.dataset), at: this.stops(body).indexOf(e) };
+  },
+  start(again) {
+    if (!this.on) return;
+    if (!again) return this.to(this.first($('sheet')));
+    if (again === true) return;
+    const stops = this.stops($('sheetBody')),
+      same = stops.find(e => (again.id ? e.id == again.id : e.dataset.do && JSON.stringify(e.dataset) == again.data));
+    this.to(same || stops[Math.min(again.at, stops.length - 1)]);
+  },
+  // Back in the library, whose buttons are new as well: on the cartridge that was opened last.
+  home(list) {
+    if (!this.on || this.scope() != $('library') || document.activeElement != document.body) return;
+    this.to($('shelf').querySelector(`[data-i="${list.findIndex(g => g.id == this.last)}"]`) || $('play'));
+  },
+  // What a controller asks for. The layout is the one that it plays with. A button that no game uses opens the menu.
+  asks(pad) {
+    const map = Pads.mapFor(pad),
+      down = name => (map[name] || []).some(s => Pads.read(pad, s) > 0.45),
+      stick = name => (map[name] || []).reduce((v, s) => v + Pads.read(pad, s), 0),
+      usual = pad.mapping == 'standard',
+      // unless someone has given it to the game
+      menu = (map.menu || (usual ? Pads.standard.menu : [])).filter(b => !Object.keys(map).some(n => n != 'menu' && map[n].includes?.(b))),
+      asks = [];
+    let [x, y] = [stick('x'), stick('y')];
+    if (Math.hypot(x, y) < 0.4) this.rested.add(pad.index);
+    else if (!this.rested.has(pad.index)) x = y = 0;
+    if (down('up') || y < -0.6) asks.push('up');
+    if (down('down') || y > 0.6) asks.push('down');
+    if (down('left') || x < -0.6) asks.push('left');
+    if (down('right') || x > 0.6) asks.push('right');
+    if (down('a')) asks.push('ok');
+    if (down('b') || (usual && pad.buttons[1]?.pressed)) asks.push('back');
+    if (down('start')) asks.push('start');
+    if (menu.some(b => Pads.read(pad, b) > 0.45)) asks.push('menu');
+    return asks;
+  },
+  poll(now = performance.now()) {
+    const asks = new Set(Pads.list().flatMap(p => this.asks(p))),
+      fresh = [...asks].filter(a => !this.before.has(a)),
+      ways = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+    this.before = asks;
+    if (document.hidden || (!isPhone && !document.hasFocus()) || learning?.wants()) return;
+    const way = Object.keys(ways).find(w => asks.has(w));
+    if (!way) this.next = 0;
+    else if (fresh.includes(way) || now > this.next) {
+      this.next = now + (fresh.includes(way) ? 420 : 110);
+      if (this.scope()) this.step(...ways[way]);
+    }
+    for (const a of fresh) if (!ways[a]) this.press(a);
+  },
+  step(x, y) {
+    if (x && this.on && this.turn(document.activeElement, x)) return;
+    this.go(x, y);
+  },
+  press(what) {
+    const scope = this.scope();
+    if (!scope) {
+      if (what == 'menu' && !Player.busy && !touch.editing) {
+        this.light(true);
+        menu().catch(oops);
+      }
+      return;
+    }
+    const e = document.activeElement,
+      inGame = !$('player').hidden;
+    if (scope == $('sheet') && (what == 'back' || what == 'menu' || (what == 'start' && inGame))) return $('sheet').close();
+    if (what != 'ok' && what != 'start') return;
+    if (!this.on || !this.stops(scope).includes(e)) {
+      this.light(true);
+      return this.to(this.first(scope));
+    }
+    if (e.tagName == 'SELECT') {
+      // a page can't open its list without a hand on a key or the mouse: go through what is in it
+      if (e.selectedIndex == e.options.length - 1) e.selectedIndex = -1;
+      this.turn(e, 1);
+    } else e.click();
+  },
+};
+
+addEventListener('keydown', e => {
+  const scope = Steer.scope(),
+    at = document.activeElement,
+    [x, y] = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.code] || [0, 0];
+  if (!scope || e.defaultPrevented || Keys.wanted || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+  const writes = at?.matches('textarea,input:not([type=range],[type=checkbox])');
+  if (x || y) {
+    if (writes && (x || at.tagName == 'TEXTAREA')) return;
+    if (x && at?.type == 'range') return Steer.light(true);
+    e.preventDefault();
+    if (!(x && at?.tagName == 'SELECT' && Steer.turn(at, x))) Steer.go(x, y);
+  } else if (e.code == 'Enter' && at?.type == 'checkbox') at.click();
+  else if (e.code == 'Enter' && at?.tagName == 'SELECT') {
+    e.preventDefault();
+    at.showPicker?.();
+  } else if (scope == $('library') && !writes) {
+    const page = scope.clientHeight * 0.85,
+      by = { PageDown: page, PageUp: -page, Home: -1e6, End: 1e6 }[e.code];
+    if (!by) return;
+    e.preventDefault();
+    scope.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+  }
+});
+for (const type of ['pointermove', 'pointerdown'])
+  addEventListener(type, e => Steer.on && (type == 'pointerdown' || e.movementX || e.movementY) && Steer.light(false), {
+    capture: true,
+    passive: true,
+  });
 
 // ---- which build this is ----
 // page: everything in this file. engine: what decides how a game runs; players need the same one. states: changes when

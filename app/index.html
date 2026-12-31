@@ -21,8 +21,14 @@
     <h1><!--logo--></h1>
     <button id="openSettings" class="plain" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h9m5 0h2M4 17h2m5 0h9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/><circle cx="15.5" cy="7" r="2.6" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="8.5" cy="17" r="2.6" fill="none" stroke="currentColor" stroke-width="2.4"/></svg></button>
   </header>
-  <section id="slot"></section>
-  <section id="shelf" aria-label="Your cartridges"></section>
+  <div id="side">
+    <section id="slot"></section>
+    <section id="ready" aria-label="What you can play with"></section>
+  </div>
+  <div id="rest">
+    <header><h2>Your cartridges</h2><small>Drop files anywhere in this window to add them</small></header>
+    <section id="shelf" aria-label="Your cartridges"></section>
+  </div>
   <footer>
     <button id="addGame">Add cartridge</button><button id="playTogether" class="accent join">Play together</button>
     <input id="file" type="file" multiple hidden>
@@ -33,7 +39,15 @@
   <div id="stage"><canvas id="screen" width="640" height="480"></canvas><div id="hint" role="status"></div></div>
   <div id="deck"></div>
   <div id="touch"></div>
-  <div id="top"><button id="openMenu" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button><button id="fast" aria-pressed="false" aria-label="Fast forward"><svg viewBox="0 0 24 24"><path d="M4 6l8 6-8 6zM13 6l8 6-8 6z" fill="currentColor"/></svg></button><button id="full" aria-label="Full screen" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M4 9.5V4h5.5M20 9.5V4h-5.5M4 14.5V20h5.5M20 14.5V20h-5.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button><span id="link"></span></div>
+  <div id="top">
+    <div id="bar">
+      <button id="openMenu" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button><strong id="playing"></strong><button id="hold" aria-label="Pause" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M8.5 5.5v13M15.5 5.5v13" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><svg viewBox="0 0 24 24"><path d="M7.5 4.8v14.4L19.5 12z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
+      <button id="fast" aria-pressed="false" aria-label="Fast forward"><svg viewBox="0 0 24 24"><path d="M4 6l8 6-8 6zM13 6l8 6-8 6z" fill="currentColor"/></svg></button><button id="save" aria-label="Save this moment"><svg viewBox="0 0 24 24"><path d="M5 4.5h10.5l3.5 3.5v11.5H5zM8.5 4.5v4.5h6V4.5M8.5 19.5v-6h7v6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button>
+      <span id="sound"><button id="mute" aria-label="Sound" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.2l4.8 4V5.5l-4.8 4z" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><svg viewBox="0 0 24 24"><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.2a8.2 8.2 0 0 1 0 11.6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><svg viewBox="0 0 24 24"><path d="M16 9.5l5 5M21 9.5l-5 5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button><input id="loud" type="range" min="0" max="1" step="0.05" aria-label="Volume"></span>
+      <button id="full" aria-label="Full screen" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M4 9.5V4h5.5M20 9.5V4h-5.5M4 14.5V20h5.5M20 14.5V20h-5.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><svg viewBox="0 0 24 24"><path d="M9.5 4v5.5H4M14.5 4v5.5H20M9.5 20v-5.5H4M14.5 20v-5.5H20" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button>
+    </div>
+    <span id="link"></span>
+  </div>
   <div id="edit" hidden><p>Drag a control to move it.</p><button data-do="smaller">Smaller</button><button data-do="larger">Larger</button><button data-do="reset">Reset</button><button data-do="done" class="accent">Done</button></div>
 </main>
 
