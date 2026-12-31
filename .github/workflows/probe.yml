@@ -16,7 +16,8 @@ jobs:
       - name: Try
         shell: bash
         run: |
-          try() { echo "=== $*"; timeout 300 node --experimental-wasm-jspi test/armprobe.cjs "$@" | tail -45; echo "ended with ${PIPESTATUS[0]}"; }
+          set +e +o pipefail
+          try() { echo "=== $*"; timeout 300 node --experimental-wasm-jspi test/armprobe.cjs "$@" | tail -4; echo "ended with ${PIPESTATUS[0]}"; }
           try
           try disable-dawn-features=use_dxc
           try enable-dawn-features=d3d_skip_shader_optimizations
