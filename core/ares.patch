@@ -69,6 +69,25 @@ index 76e5684..346fe79 100644
  
      //exceptions when the CPU accesses unaligned memory addresses
      static constexpr bool AddressErrors = 1 | Reference;
+diff --git a/ares/n64/cartridge/isviewer.cpp b/ares/n64/cartridge/isviewer.cpp
+index 39d6ee2..e35bd4c 100644
+--- a/ares/n64/cartridge/isviewer.cpp
++++ b/ares/n64/cartridge/isviewer.cpp
+@@ -22,7 +22,14 @@ auto Cartridge::ISViewer::readHalf(u32 address) -> u16 {
+   return ram.read<Half>(address);
+ }
+ 
++#if defined(ARCHITECTURE_WASM)
++auto webSay(char c) -> void;  //what a homebrew program prints, for tests and its author
++#endif
++
+ auto Cartridge::ISViewer::messageChar(char c) -> void {
++  #if defined(ARCHITECTURE_WASM)
++  return webSay(c);
++  #endif
+   if(!tracer->enabled()) return;
+   tracer->notify(c);
+ }
 diff --git a/ares/n64/cartridge/rtc.cpp b/ares/n64/cartridge/rtc.cpp
 index 9f4ad1f..0ae8810 100644
 --- a/ares/n64/cartridge/rtc.cpp
@@ -156,7 +175,7 @@ index 5a4f9e8..8a96cdd 100644
    VFS::Pak pak;
    b1 pakDetectLatched;
 diff --git a/ares/n64/cpu/cpu.cpp b/ares/n64/cpu/cpu.cpp
-index 41964d4..8d96d33 100644
+index 41964d4..509aa49 100644
 --- a/ares/n64/cpu/cpu.cpp
 +++ b/ares/n64/cpu/cpu.cpp
 @@ -1,9 +1,29 @@
@@ -222,7 +241,14 @@ index 41964d4..8d96d33 100644
    if(auto interrupts = scc.cause.interruptPending & scc.status.interruptMask) {
      if(scc.status.interruptEnable && !scc.status.exceptionLevel && !scc.status.errorLevel) {
        debugger.interrupt(scc.cause.interruptPending);
-@@ -162,18 +187,34 @@ auto CPU::instruction() -> bool {
+@@ -157,23 +182,40 @@ auto CPU::instruction() -> bool {
+   auto access = devirtualize<Read, Word>(ipu.pc);
+   if(!access) return true;
+ 
+-  if(Accuracy::CPU::Recompiler && recompiler.enabled && access.cache) {
++  //the recompiler knows code by the lower half of its address
++  if(Accuracy::CPU::Recompiler && recompiler.enabled && access.cache && likely((s64)(s32)ipu.pc == (s64)ipu.pc)) {
+     if(vaddrAlignedError<Word>(access.vaddr, false)) return true;
      auto block = recompiler.block(ipu.pc, access.paddr);
      if(block) {
        if(Thread::clock >= jitClockTarget) {
@@ -261,7 +287,7 @@ index 41964d4..8d96d33 100644
    auto data = fetch(access);
    if (!data) return true;
    pipeline.begin();
-@@ -185,6 +226,7 @@ auto CPU::instruction() -> bool {
+@@ -185,6 +227,7 @@ auto CPU::instruction() -> bool {
  }
  
  auto CPU::instructionPrologue(u64 address, u32 instruction) -> void {
@@ -269,7 +295,7 @@ index 41964d4..8d96d33 100644
    debugger.instruction(address, instruction);
  }
  
-@@ -213,6 +255,7 @@ auto CPU::power(bool reset) -> void {
+@@ -213,6 +256,7 @@ auto CPU::power(bool reset) -> void {
    icache.power(reset);
    dcache.power(reset);
    for(auto& entry : tlb.entry) entry = {}, entry.synchronize();
@@ -277,7 +303,7 @@ index 41964d4..8d96d33 100644
    tlb.physicalAddress = 0;
    for(auto& r : ipu.r) r.u64 = 0;
    ipu.lo.u64 = 0;
-@@ -228,8 +271,10 @@ auto CPU::power(bool reset) -> void {
+@@ -228,8 +272,10 @@ auto CPU::power(bool reset) -> void {
    context.setMode();
  
    if constexpr(Accuracy::CPU::Recompiler) {
@@ -289,7 +315,7 @@ index 41964d4..8d96d33 100644
    }
  }
 diff --git a/ares/n64/cpu/cpu.hpp b/ares/n64/cpu/cpu.hpp
-index b51000d..8ff464e 100644
+index b51000d..f461123 100644
 --- a/ares/n64/cpu/cpu.hpp
 +++ b/ares/n64/cpu/cpu.hpp
 @@ -1,5 +1,9 @@
@@ -302,7 +328,29 @@ index b51000d..8ff464e 100644
  struct CPU : Thread {
    Node::Object node;
  
-@@ -225,7 +229,7 @@ struct CPU : Thread {
+@@ -62,16 +66,19 @@ struct CPU : Thread {
+     u64 nextpc = 0;  //pc after next instruction
+     u32 state  = 0;  //current branch state
+     u32 nstate = 0;  //next branch state
++    u64 inner  = 0;  //a branch in the delay slot of a branch that was taken: its own delay slot is elsewhere
+ 
+     enum : u32 {
+       EndBlock  = 1 << 0,
+       DelaySlot = 1 << 1,
++      Elsewhere = 1 << 2,  //in the delay slot of `inner`
+     };
+ 
+     auto inDelaySlot() const -> bool { return state & DelaySlot; }
+     auto setPc(u64 address) -> void { self.ipu.pc = pc = address; nextpc = address + 4; state = nstate = 0; }
+-    auto branch(u64 address) -> void { nextpc = address; nstate |= DelaySlot | EndBlock; }
+-    auto noBranch() -> void { nstate |= DelaySlot; }
++    auto branch(u64 address) -> void { nextpc = address; nstate |= DelaySlot | EndBlock; if(unlikely(state & EndBlock)) nested(); }
++    auto noBranch() -> void { nstate |= DelaySlot; if(unlikely(state & EndBlock)) nested(); }
++    auto nested() -> void { if(inDelaySlot()) inner = self.ipu.pc, nstate |= Elsewhere; }
+     auto exception() -> void { state |= EndBlock; }
+     auto skip() -> void { pc += 4; nextpc = pc + 4; state |= EndBlock; }
+     auto begin() -> void {
+@@ -225,7 +232,7 @@ struct CPU : Thread {
        u16  index;
        u32  words[8];
      } lines[512];
@@ -311,7 +359,7 @@ index b51000d..8ff464e 100644
  
    //dcache.cpp
    struct DataCache {
-@@ -233,7 +237,8 @@ struct CPU : Thread {
+@@ -233,7 +240,8 @@ struct CPU : Thread {
      struct Line;
      auto line(u64 vaddr) -> Line&;
      template<u32 Size> auto read(u64 vaddr, u32 paddr) -> u64;
@@ -321,7 +369,7 @@ index b51000d..8ff464e 100644
      auto power(bool reset) -> void;
  
      template<u32 Size> auto readDebug(u64 vaddr, u32 paddr) -> u64;
-@@ -245,6 +250,9 @@ struct CPU : Thread {
+@@ -245,6 +253,9 @@ struct CPU : Thread {
        auto setValid(bool on) -> void {
          if(on) tagKey |= 1u;
          else tagKey &= ~1u;
@@ -331,7 +379,7 @@ index b51000d..8ff464e 100644
        }
  
        auto hit(u32 paddr) const -> bool;
-@@ -253,6 +261,19 @@ struct CPU : Thread {
+@@ -253,6 +264,19 @@ struct CPU : Thread {
        template<u32 Size> auto read(u32 paddr) const -> u64;
        template<u32 Size> auto write(u32 paddr, u64 data) -> void;
  
@@ -351,7 +399,7 @@ index b51000d..8ff464e 100644
        u32  tagKey;
        u16  dirty;
        u16  index;
-@@ -264,7 +285,8 @@ struct CPU : Thread {
+@@ -264,7 +288,8 @@ struct CPU : Thread {
          u32 words[4];
        };
      } lines[512];
@@ -361,7 +409,7 @@ index b51000d..8ff464e 100644
  
    //tlb.cpp: Translation Lookaside Buffer
    struct TLB {
-@@ -299,6 +321,11 @@ struct CPU : Thread {
+@@ -299,6 +324,11 @@ struct CPU : Thread {
      auto store(u64 vaddr, bool noExceptions = false) -> PhysAccess;
      auto store(u64 vaddr, const Entry& entry, bool noExceptions = false) -> maybe<PhysAccess>;
  
@@ -373,7 +421,7 @@ index b51000d..8ff464e 100644
      struct TlbCache { ;
        static constexpr int entries = 4;
  
-@@ -329,7 +356,7 @@ struct CPU : Thread {
+@@ -329,7 +359,7 @@ struct CPU : Thread {
      } tlbCache;
  
      u32 physicalAddress;
@@ -382,15 +430,16 @@ index b51000d..8ff464e 100644
  
    //memory.cpp
    auto kernelSegment32(u32 vaddr) const -> Context::Segment;
-@@ -371,6 +398,7 @@ struct CPU : Thread {
+@@ -371,6 +401,8 @@ struct CPU : Thread {
    auto emuxException(u8 kind) -> void;
  
    template <u32 Size> auto readDebug(u64 vaddr) -> u64;
 +  auto writePartial(u64 vaddr, u32 size, u64 mask, u64 data) -> bool;
++  auto ignoresUpperHalf(u64 vaddr) const -> bool;
    template <u32 Size> auto writeDebug(u64 vaddr, u64 data) -> bool;
  
    //serialization.cpp
-@@ -452,6 +480,12 @@ struct CPU : Thread {
+@@ -452,6 +484,12 @@ struct CPU : Thread {
      r64 lo;
      r64 hi;
      u64 pc;  //program counter
@@ -403,7 +452,7 @@ index b51000d..8ff464e 100644
    } ipu;
  
    //algorithms.cpp
-@@ -737,6 +771,11 @@ struct CPU : Thread {
+@@ -737,6 +775,11 @@ struct CPU : Thread {
      auto setFloatingPointMode(bool) -> void;
  
      r64 r[32];
@@ -415,7 +464,7 @@ index b51000d..8ff464e 100644
  
      struct Coprocessor {
        static constexpr u8 revision = 0x00;
-@@ -972,6 +1011,9 @@ struct CPU : Thread {
+@@ -972,6 +1015,9 @@ struct CPU : Thread {
    auto COP3() -> void;
    auto INVALID() -> void;
  
@@ -425,7 +474,7 @@ index b51000d..8ff464e 100644
    //recompiler.cpp, recompiler-fpu.cpp, recompiler-ipu.cpp
    struct Recompiler : recompiler::generic {
      CPU& self;
-@@ -1250,6 +1292,7 @@ struct CPU : Thread {
+@@ -1250,6 +1296,7 @@ struct CPU : Thread {
      std::vector<Section*> sections;
      std::vector<u8> sectionDirty;
    } recompiler{*this};
@@ -433,7 +482,7 @@ index b51000d..8ff464e 100644
    s64 jitClockTarget = 0;
    s64 countClock = 0;
  
-@@ -1320,6 +1363,11 @@ struct CPU : Thread {
+@@ -1320,6 +1367,11 @@ struct CPU : Thread {
      n64 excMask;
    } emuxState;
  
@@ -525,6 +574,22 @@ index 4de28e0..4161eba 100644
 +#undef halfs
 +#undef bytes
 +#endif
+diff --git a/ares/n64/cpu/exceptions.cpp b/ares/n64/cpu/exceptions.cpp
+index 870e7d4..fe48c89 100644
+--- a/ares/n64/cpu/exceptions.cpp
++++ b/ares/n64/cpu/exceptions.cpp
+@@ -20,7 +20,10 @@ auto CPU::Exception::trigger(u32 code, u32 coprocessor, bool tlbMiss) -> void {
+     self.scc.status.exceptionLevel = 1;
+     self.scc.cause.exceptionCode = code;
+     self.scc.cause.coprocessorError = coprocessor;
+-    if(self.scc.cause.branchDelay = self.pipeline.inDelaySlot()) self.scc.epc -= 4;
++    if(self.scc.cause.branchDelay = self.pipeline.inDelaySlot()) {
++      if(self.pipeline.state & Pipeline::Elsewhere) self.scc.epc = self.pipeline.inner;
++      else self.scc.epc -= 4;
++    }
+   } else {
+     self.scc.cause.exceptionCode = code;
+     self.scc.cause.coprocessorError = coprocessor;
 diff --git a/ares/n64/cpu/interpreter-fpu.cpp b/ares/n64/cpu/interpreter-fpu.cpp
 index a4e23e4..27c924f 100644
 --- a/ares/n64/cpu/interpreter-fpu.cpp
@@ -962,7 +1027,7 @@ index a4e23e4..27c924f 100644
    FD(s32) = ffd;
    step((5 - 1) * 2);
 diff --git a/ares/n64/cpu/interpreter-ipu.cpp b/ares/n64/cpu/interpreter-ipu.cpp
-index 938ccbd..5825a0f 100644
+index 938ccbd..590b4de 100644
 --- a/ares/n64/cpu/interpreter-ipu.cpp
 +++ b/ares/n64/cpu/interpreter-ipu.cpp
 @@ -689,6 +689,7 @@ auto CPU::SDL(cr64& rt, cr64& rs, s16 imm) -> void {
@@ -985,7 +1050,7 @@ index 938ccbd..5825a0f 100644
  auto CPU::SWL(cr64& rt, cr64& rs, s16 imm) -> void {
    u64 vaddr = rs.u64 + imm;
    u32 data = rt.u32;
-+  if(writePartial(vaddr, 4, ~0u >> (vaddr & 3) * 8, data >> (vaddr & 3) * 8)) return;
++  if(writePartial(vaddr, 4, ~0u >> (vaddr & 3) * 8, u32(rt.u64 >> (vaddr & 3) * 8))) return;
  
    if(context.littleEndian()) {
      switch(vaddr & 3) {
@@ -1039,10 +1104,34 @@ index c3d119b..c4932a3 100644
    tlb.entry[index].synchronize();
    debugger.tlbWrite(index);
 diff --git a/ares/n64/cpu/memory.cpp b/ares/n64/cpu/memory.cpp
-index f362ef6..595c0ad 100644
+index f362ef6..bcf5285 100644
 --- a/ares/n64/cpu/memory.cpp
 +++ b/ares/n64/cpu/memory.cpp
-@@ -193,6 +193,18 @@ auto CPU::write(PhysAccess access, u64 data) -> bool {
+@@ -107,6 +107,11 @@ auto CPU::devirtualize(u64 vaddr, bool raiseAlignedError, bool raiseExceptions)
+     }
+     return PhysAccess{false};
+   case Context::Segment::Mapped:
++    if(unlikely(ignoresUpperHalf(vaddr))) {
++      auto access = Dir == Read ? tlb.load((u32)vaddr, !raiseExceptions) : tlb.store((u32)vaddr, !raiseExceptions);
++      if(!access && raiseExceptions) scc.badVirtualAddress = vaddr & 0x3fff'ff00'ffff'ffffull;
++      return access;
++    }
+     if constexpr(Dir == Read)  if(auto access = tlb.load (vaddr, !raiseExceptions)) return access;
+     if constexpr(Dir == Write) if(auto access = tlb.store(vaddr, !raiseExceptions)) return access;
+     return PhysAccess{false};
+@@ -122,6 +127,11 @@ auto CPU::devirtualize(u64 vaddr, bool raiseAlignedError, bool raiseExceptions)
+   unreachable;
+ }
+ 
++//In user mode with 32-bit addresses, the lower half alone says which page it is.
++auto CPU::ignoresUpperHalf(u64 vaddr) const -> bool {
++  return vaddr >> 32 && context.bits == 32 && context.mode == Context::Mode::User && (s32)vaddr >= 0;
++}
++
+ auto CPU::devirtualizeDebug(u64 vaddr) -> u64 {
+   return devirtualize<Read, Byte>(vaddr, false).paddr; // this wrapper preserves the inlining of 'devirtualizeFast'
+ }
+@@ -193,6 +203,21 @@ auto CPU::write(PhysAccess access, u64 data) -> bool {
    return busWrite<Size>(paddr, data), true;
  }
  
@@ -1051,7 +1140,10 @@ index f362ef6..595c0ad 100644
 +  if(context.littleEndian()) return false;
 +  auto access = devirtualize<Write, Byte>(vaddr);
 +  if(!access) return true;
-+  if(!access.cache) return false;
++  if(!access.cache) {
++    if(likely(!mi.io.repeatMode || access.paddr > 0x03ef'ffff)) return false;
++    return mi.writePartialRepeat(access.paddr, size, mask, data), true;
++  }
 +  u32 paddr = access.paddr & ~(size - 1);
 +  if(size == Word) dcache.modify<Word>(vaddr, paddr, mask, data);
 +  if(size == Dual) dcache.modify<Dual>(vaddr, paddr, mask, data);
@@ -1061,16 +1153,38 @@ index f362ef6..595c0ad 100644
  template<u32 Size>
  auto CPU::writeDebug(u64 vaddr, u64 data) -> bool {
    Thread dummyThread{};
+@@ -215,7 +240,8 @@ auto CPU::vaddrAlignedError(u64 vaddr, bool write) -> bool {
+       else exception.addressLoad();
+       return true;
+     }
+-    if (context.bits == 32 && unlikely((s32)vaddr != vaddr)) {
++    //addresses below 0x8000'0000 may have anything in their upper half: the TLB decides
++    if (context.bits == 32 && unlikely((s32)vaddr != vaddr) && (s32)vaddr < 0) {
+       step(1 * 2);
+       addressException(vaddr);
+       if(write) exception.addressStore();
+@@ -228,6 +254,10 @@ auto CPU::vaddrAlignedError(u64 vaddr, bool write) -> bool {
+ 
+ auto CPU::addressException(u64 vaddr) -> void {
+   scc.badVirtualAddress = vaddr;
++  if(unlikely(ignoresUpperHalf(vaddr))) {
++    scc.badVirtualAddress = vaddr & 0x3fff'ff00'ffff'ffffull;
++    vaddr = (u32)vaddr;
++  }
+   scc.tlb.virtualAddress.bit(13,39) = vaddr >> 13;
+   scc.tlb.region = vaddr >> 62;
+   scc.context.badVirtualAddress = vaddr >> 13;
 diff --git a/ares/n64/cpu/serialization.cpp b/ares/n64/cpu/serialization.cpp
-index 47051a4..816263f 100644
+index 47051a4..e4e5676 100644
 --- a/ares/n64/cpu/serialization.cpp
 +++ b/ares/n64/cpu/serialization.cpp
-@@ -22,9 +22,15 @@ auto CPU::serialize(serializer& s) -> void {
+@@ -22,9 +22,16 @@ auto CPU::serialize(serializer& s) -> void {
      s(line.tagKey);
      s(line.dirty);
      s(line.index);
 +    #if defined(ARCHITECTURE_WASM)
-+    u64 none = 0; s(none); s(none);
++    u64 none = 0, inner = &line == dcache.lines ? pipeline.inner : 0; s(inner); s(none);
++    if(&line == dcache.lines) pipeline.inner = inner;
 +    s(cpu.dcache.words[&line - dcache.lines]);
 +    line.setValid(line.valid());
 +    #else
@@ -1081,7 +1195,7 @@ index 47051a4..816263f 100644
    }
  
    for(auto& e : tlb.entry) {
-@@ -132,6 +138,7 @@ auto CPU::serialize(serializer& s) -> void {
+@@ -132,6 +139,7 @@ auto CPU::serialize(serializer& s) -> void {
  
    s(cop2.latch);
  
@@ -1165,11 +1279,105 @@ index 5119ee9..3084c90 100644
    const u32 DefaultWriteCycles = 0;  //not implemented until we implement the CPU write queue
  
    template<u32 Size>
+diff --git a/ares/n64/mi/bus.hpp b/ares/n64/mi/bus.hpp
+index 2d61fa4..7540b95 100644
+--- a/ares/n64/mi/bus.hpp
++++ b/ares/n64/mi/bus.hpp
+@@ -13,8 +13,6 @@ inline auto MI::readRdram(u32 address, RBusDevice device, Thread& thread) -> u64
+ 
+ template<u32 Size>
+ inline auto MI::writeRdramRepeat(u32 address, u64 value) -> void {
+-  u8 length = io.repeatLength + 1;
+-
+   if constexpr(Size == Byte) {
+     value = value & (0xFFFFFFFF >> (24 - (address & 3) * 8));
+     value = (u32)((value << 24) | (value >> 8));
+@@ -24,6 +22,17 @@ inline auto MI::writeRdramRepeat(u32 address, u64 value) -> void {
+   }
+   if constexpr(Size != Dual)
+     value = (value << 32) | (u32)value;
++  repeat(address, value);
++}
++
++//Fills memory from this address on with eight bytes, over and over. The first byte of the value goes to the address.
++inline auto MI::repeat(u32 address, u64 value) -> void {
++  u8 length = io.repeatLength + 1;
++  if constexpr(Accuracy::CPU::Recompiler) {
++    //it goes on at the start of the 2 KiB row after the end of it
++    bool wraps = (address & 0x7f8) + length > 0x800;
++    cpu.recompiler.invalidateRange(wraps ? address & ~0x7ff : address & ~7, wraps ? 0x800 : length);
++  }
+ 
+   const u32 end = min((address & ~7) + length, rdram.ram.size);
+   if(end <= address) return;
+@@ -69,6 +78,23 @@ inline auto MI::writeRdramRepeat(u32 address, u64 value) -> void {
+     rdram.ram.write<Byte>(address, value >> 56, RBusDevice::VR4300_UNCACHED);
+ }
+ 
++//SWL, SWR, SDL and SDR: part of an aligned word or doubleword, whose data is already in its place.
++//Only the first word that goes over the bus is repeated.
++inline auto MI::writePartialRepeat(u32 address, u32 size, u64 mask, u64 data) -> void {
++  io.repeatMode = 0;
++  address = address & ~(size - 1);
++  if(size == Dual && !~mask) return repeat(address, data);
++  u32 skipped = size == Dual ? __builtin_clzll(mask) / 8 : __builtin_clz(mask) / 8;
++  bool upper = size == Dual && skipped < 4;
++  u32 word = upper ? data >> 32 : data;
++  u64 pattern = (u64)word << 32 | word;
++  u32 turn = (skipped & 3) * 8;
++  repeat(address + skipped, turn ? pattern << turn | pattern >> 64 - turn : pattern);
++  if(upper) for(u32 n = 4; n < 8; n++) {
++    if(mask >> (7 - n) * 8 & 1) rdram.ram.write<Byte>(address + n, data >> (7 - n) * 8 & 0xff, RBusDevice::VR4300_UNCACHED);
++  }
++}
++
+ template<u32 Size>
+ inline auto MI::writeRdram(u32 address, u64 value, RBusDevice device, Thread& thread) -> void {
+   n1 repeat = 0;
+@@ -120,6 +146,10 @@ inline auto MI::writeRdramBurst(u32 address, u32* data, RBusDevice device, Threa
+   if(unlikely(io.ebusTestMode)) return ebusFreeze();
+ 
+   if(address <= 0x03ef'ffff) {
++    if constexpr(Size == DCache) if(unlikely(io.repeatMode)) {
++      io.repeatMode = 0;
++      return repeat(address, (u64)data[2] << 32 | data[3]);
++    }
+     rdram.ram.writeBurst<Size>(address, data, device);
+     return;
+   }
+diff --git a/ares/n64/mi/io.cpp b/ares/n64/mi/io.cpp
+index c220b5d..9192fdc 100644
+--- a/ares/n64/mi/io.cpp
++++ b/ares/n64/mi/io.cpp
+@@ -48,9 +48,11 @@ auto MI::writeWord(u32 address, u32 data_, Thread& thread) -> void {
+ 
+   if(address == 0) {
+     //MI_MODE
+-    io.repeatLength = data.bit(0,6);
+-    if(data.bit( 7)) io.repeatMode = 0;
+-    if(data.bit( 8)) io.repeatMode = 1;
++    //the length only counts together with "set"; "set" and "clear" at once do nothing
++    if(data.bit(7) != data.bit(8)) {
++      io.repeatMode = data.bit(8);
++      if(io.repeatMode) io.repeatLength = data.bit(0,6);
++    }
+     if(data.bit( 9)) io.ebusTestMode = 0;
+     if(data.bit(10)) io.ebusTestMode = 1;
+     if(data.bit(11)) mi.lower(MI::IRQ::DP);
 diff --git a/ares/n64/mi/mi.hpp b/ares/n64/mi/mi.hpp
-index 10c613b..4188b3c 100644
+index 10c613b..8afff97 100644
 --- a/ares/n64/mi/mi.hpp
 +++ b/ares/n64/mi/mi.hpp
-@@ -41,7 +41,7 @@ struct MI : Memory::RCP<MI> {
+@@ -34,6 +34,8 @@ struct MI : Memory::RCP<MI> {
+   template<u32 Size> auto readRdram(u32 address, RBusDevice device, Thread& thread) -> u64;
+   template<u32 Size> auto writeRdram(u32 address, u64 value, RBusDevice device, Thread& thread) -> void;
+   template<u32 Size> auto writeRdramRepeat(u32 address, u64 value) -> void;
++  auto repeat(u32 address, u64 value) -> void;
++  auto writePartialRepeat(u32 address, u32 size, u64 mask, u64 data) -> void;
+   template<u32 Size> auto readRdramBurst(u32 address, u32* data, RBusDevice device, Thread& thread) -> void;
+   template<u32 Size> auto writeRdramBurst(u32 address, u32* data, RBusDevice device, Thread& thread) -> void;
+   auto ebusFreeze() -> void;
+@@ -41,7 +43,7 @@ struct MI : Memory::RCP<MI> {
    //serialization.cpp
    auto serialize(serializer&) -> void;
  
@@ -1257,6 +1465,28 @@ index d2d6da1..e06742d 100644
    auto addressCRC(u16 address) const -> n5;
    auto dataCRC(std::span<const u8> data) const -> n8;
    auto descramble(n4 *buf, int size) -> void;
+diff --git a/ares/n64/rdp/io.cpp b/ares/n64/rdp/io.cpp
+index 58b63c0..7c351ca 100644
+--- a/ares/n64/rdp/io.cpp
++++ b/ares/n64/rdp/io.cpp
+@@ -55,7 +55,7 @@ auto RDP::readWord(u32 address, Thread& thread) -> u32 {
+     if(&thread == &cpu) cpu.forceSynchronize();
+   }
+ 
+-  if(data == 7) {
++  if(address == 7) {
+     //DPC_TMEM_BUSY
+     data.bit(0,23) = command.tmemBusy;
+     if(&thread == &cpu) cpu.forceSynchronize();
+@@ -81,6 +81,8 @@ auto RDP::writeWord(u32 address, u32 data_, Thread& thread) -> void {
+     if(command.startValid) {
+       command.current = command.start;
+       command.startValid = 0;
++      //busy until the next full sync, even if there is nothing to do yet
++      if(!command.crashed) command.pipeBusy = 1, command.startGclk = 1;
+     }
+     flushCommands();
+     if(&thread == &cpu) cpu.forceSynchronize();
 diff --git a/ares/n64/rdram/rdram.hpp b/ares/n64/rdram/rdram.hpp
 index c718ec2..c3157ec 100644
 --- a/ares/n64/rdram/rdram.hpp
@@ -1890,10 +2120,10 @@ index b032bd5..e907306 100644
  #endif
 diff --git a/nall/nall/soft-fpu.hpp b/nall/nall/soft-fpu.hpp
 new file mode 100644
-index 0000000..f63af19
+index 0000000..bff3aab
 --- /dev/null
 +++ b/nall/nall/soft-fpu.hpp
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,88 @@
 +#pragma once
 +// IEEE-754 status flags and directed rounding computed in software, for WebAssembly.
 +// The result is first rounded to nearest by the machine, then the sign of the exact error tells
@@ -1917,12 +2147,13 @@ index 0000000..f63af19
 +      if(mode == F::towardZero || (mode == F::upward && r < 0) || (mode == F::downward && r > 0)) r = r > 0 ? big : -big; return r; }
 +    if(!err) return r;
 +    raise(F::inexact);
++    bool small = std::fabs(r) < tiny;  //stays an underflow if a directed mode then goes up to the smallest normal number
 +    if(mode != F::toNearest) {
 +      if(mode == F::upward) { if(err > 0) r = up(r); } else if(mode == F::downward) { if(err < 0) r = down(r); }
 +      else if(r > 0 || (r == 0 && err > 0)) { if(err < 0) r = down(r); } else if(err > 0) r = up(r);
 +      if(std::isinf(r)) raise(F::overflow);
 +    }
-+    if(std::fabs(r) < tiny) raise(F::underflow);
++    if(small || std::fabs(r) < tiny) raise(F::underflow);
 +    return r;
 +  }
 +  template<typename T> inline auto special(T r) -> T { if(std::isnan(r)) raise(F::invalid); return r; }

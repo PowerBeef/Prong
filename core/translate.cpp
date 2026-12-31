@@ -294,7 +294,7 @@ auto CPU::Recompiler::assist(u32 n, u32 taken) -> u32 {
 }
 
 //Whether memory is as it nearly always is. Then the ways below may go straight to it.
-static auto memoryIsPlain() -> bool { return rdram.mapIdentity && !system.homebrewMode && !mi.io.ebusTestMode; }
+static auto memoryIsPlain() -> bool { return rdram.mapIdentity && !system.homebrewMode && !(mi.io.ebusTestMode | mi.io.repeatMode); }
 
 //Writes a line of the data cache back. Returns whether it did: it doesn't if the code at work might be in that memory.
 inline auto CPU::Recompiler::putBack(DataCache::Line& line) -> bool {
@@ -409,7 +409,7 @@ auto CPU::Recompiler::unlink(u32 index) -> void {
 
 //Finds the block at an address the running code goes on to, if that can be told without raising an exception.
 inline auto CPU::Recompiler::follow(u64 vaddr, const Window& from) -> Block* {
-  if(vaddr & 3 || !(from.key & Kernel)) return nullptr;
+  if(vaddr & 3 || (s64)(s32)vaddr != (s64)vaddr || !(from.key & Kernel)) return nullptr;
   if(vaddr >= 0xffff'ffff'8000'0000 && vaddr < 0xffff'ffff'a000'0000) return block(vaddr, vaddr & 0x1fff'ffff);
   auto& page = pages[vaddr >> SectionShift & 63];
   if(page.vaddr != (vaddr & ~0xfffull) || page.space != self.scc.tlb.addressSpaceID) {

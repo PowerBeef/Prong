@@ -1,6 +1,7 @@
 // Runs the tests, one after the other.
 // node test/run.cjs               all of them but the last
 // node test/run.cjs core          those without a browser; "page" for those with one
+// node test/run.cjs suites        test programs that others wrote
 // node test/run.cjs phone         the work on an Android phone. Needs Linux, see phone/setup.sh
 // node test/run.cjs plan touch    only these
 const { spawnSync } = require('child_process');
@@ -41,14 +42,15 @@ const page = [
   ['site', 'as a website: offline copy and updates'],
 ];
 
+const suites = [['core/suites', 'nemu64-test, Snapper64 and others', /pass/]];
 const phone = [['phone', 'what a picture costs an Android phone', /^ok/m]];
 
 const wanted = process.argv.slice(2);
-const tests = [...core.map(t => ['core', ...t]), ...page.map(t => ['page', ...t]), ...phone.map(t => ['phone', ...t])].filter(
-  ([group, name]) => (!wanted.length && group != 'phone') || wanted.includes(group) || wanted.includes(name) || wanted.includes(name.replace('core/', ''))
+const tests = [...core.map(t => ['core', ...t]), ...page.map(t => ['page', ...t]), ...suites.map(t => ['core', ...t]), ...phone.map(t => ['phone', ...t])].filter(
+  ([group, name]) => (!wanted.length && group != 'phone') || (wanted.includes(group) && name != 'core/suites') || wanted.includes(name) || wanted.includes(name.replace('core/', ''))
 );
 if (!tests.length) {
-  console.log('No such test. There are:', [...new Set([...core, ...page, ...phone].map(t => t[0]))].join(' '));
+  console.log('No such test. There are:', [...new Set([...core, ...page, ...suites, ...phone].map(t => t[0]))].join(' '));
   process.exit(1);
 }
 const jspi = spawnSync(process.execPath, ['--experimental-wasm-jspi', '-e', 'process.exit(WebAssembly.Suspending ? 0 : 1)']).status === 0;
@@ -66,6 +68,7 @@ for (const [group, name, what, want, ...args] of tests) {
   if (!good && process.env.GITHUB_ACTIONS) console.log(`::error title=${name}::${what}: ${(text.match(/^(FAIL|PAGEERROR).*/m) || [''])[0].slice(0, 300)}`);
   if (!good) console.log(text.split('\n').filter(l => !/ warning |^Warning/.test(l)).slice(-40).join('\n'));
   else if (name == 'core/check') console.log(text.split('\n').filter(l => /per field|takes/.test(l)).join('\n'));
+  else if (name == 'core/suites') console.log(text.split('\n').filter(l => /pass|left out|better/.test(l)).join('\n'));
   else if (name == 'phone') console.log(text.split('\n').filter(l => /per field|meant to be/.test(l)).join('\n'));
   table.push(`| ${good ? '✅' : '❌'} | ${what} | ${seconds} |`);
 }

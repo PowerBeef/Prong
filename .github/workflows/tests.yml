@@ -2,7 +2,7 @@
 # picture doesn't cost an Android phone more than before.
 # On main, a version that is not out yet is then released, with the page as a file to download.
 # Every night: the core is built from source and has to come out as the one in the repository, byte for byte.
-# Only the built-in game and public domain test programs are used, never a commercial game.
+# Only the built-in game and free test programs are used, never a commercial game.
 name: Tests
 on:
   push:
@@ -39,6 +39,29 @@ jobs:
           path: test/out/programs
           key: programs-${{ hashFiles('test/core/programs.cjs') }}
       - run: npm test -- core
+
+  suites:
+    name: Test programs by others
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install a graphics card made of software
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq mesa-vulkan-drivers libvulkan1
+          echo "VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" >> "$GITHUB_ENV"
+      - uses: actions/cache@v6
+        with:
+          path: test/out/suites
+          key: suites-${{ hashFiles('test/core/suites.cjs') }}
+      - run: npm test -- suites
 
   page:
     name: Page (${{ matrix.part }})
@@ -92,7 +115,7 @@ jobs:
 
   release:
     name: Release
-    needs: [core, page, phone]
+    needs: [core, suites, page, phone]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 10

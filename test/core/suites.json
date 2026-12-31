@@ -1,0 +1,39 @@
+{
+  "nemu64-test": {
+    "tests": 4742,
+    "failed": {}
+  },
+  "nemu64-test, exact timing": {
+    "tests": 1639,
+    "failed": {
+      "timing": 950,
+      "cycle": 9
+    }
+  },
+  "Dillon's n64-tests": {
+    "tests": 26,
+    "failed": {}
+  },
+  "Snapper64": {
+    "tests": 6632,
+    "failed": {
+      "RDP Fill Mode Tri (Random)": 7,
+      "RDP Fill Mode Tri (Sweep)": 2048,
+      "RDP Rect No-Sync-Env 1C": 20,
+      "RDP Rect No-Sync-Env 2C": 40,
+      "RDP Rect No-Sync-Fill": 20,
+      "RDP Rect-Tri - Slopes": 3,
+      "RDP Test-Mode - Span Tri": 216,
+      "RDP Undefined Shade 1C": 64
+    }
+  },
+  "pictures": {
+    "input": "88eeb0ed",
+    "pak": "4cf93b2e",
+    "transfer": "d40b4cb1"
+  },
+  "n64_controller_test": {
+    "tests": 7,
+    "failed": {}
+  }
+}

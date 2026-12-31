@@ -74,9 +74,10 @@ The first run fetches ares at the commit in `core/ares.commit` and applies `core
 
 ```sh
 npx playwright install chromium
-npm test                    # everything but the last, about 20 minutes on a slow computer
+npm test                    # everything but the last, about 25 minutes on a slow computer
 npm test -- core            # what needs no browser
 npm test -- sheets lag      # only these
+npm test -- suites          # test programs by others. The first time, this builds one of them, which needs Rust
 npm test -- phone           # the work on an Android phone, on Linux only
 ```
 
@@ -88,6 +89,7 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 | `core/check` | The one-minute check: the console's memory at six points, and the work a field takes. It fails when a count grows by more than 5 % |
 | `pace` | The right number of the console's fields at every refresh of the display, and making up for delays |
 | `core/programs` | 170 processor programs by PeterLemon, by the PASS and FAIL on their screens. `programs.json` lists what doesn't pass yet |
+| `core/suites` | [nemu64-test](https://github.com/thelemmy/nemu64-test), [Snapper64](https://github.com/HailToDodongo/snapper64), [Dillon's n64-tests](https://github.com/Dillonb/n64-tests) and [n64_controller_test](https://github.com/Ryzee119/n64_controller_test). They are fetched or built the first time. `suites.json` lists what doesn't pass yet |
 | `core/translate` | Interpreted and translated code do the same: 20,000 random pieces of code, 10,000 random programs for the RSP, and a game played seven ways |
 | `core/safari` | The core in Safari's engine, with a fault in it that Prong has to notice |
 | `core/picture` | What saves work for the graphics chip never shows: pictures that are not made again, and drawing programs kept from before |
@@ -99,7 +101,7 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 | `phone` | What a picture costs an Android phone: the ARM instructions of Bumper Stars, counted on a make-believe phone that `test/phone/setup.sh` makes the first time. It fails when they grow by more than 3 % |
 | `site` | The website, with its offline copy, at its real address. Needs `openssl` |
 
-After a change that is meant to change them, `core/check`, `core/programs` and `phone` write new values with `--write`. Set `CHROME` to use another browser. On a computer without a graphics card, `VK_DRIVER_FILES` can point to a software Vulkan driver, and `test/software-gpu.sh` makes a browser that uses it.
+After a change that is meant to change them, `core/check`, `core/programs`, `core/suites` and `phone` write new values with `--write`. Set `CHROME` to use another browser. On a computer without a graphics card, `VK_DRIVER_FILES` can point to a software Vulkan driver, and `test/software-gpu.sh` makes a browser that uses it.
 
 The core tests need Node 24 with `--experimental-wasm-jspi` for the way that phones with a recent browser take; `npm test` sees to that.
 
@@ -124,6 +126,8 @@ The code of both processors is interpreted first. What runs 16 times is translat
 
 - The renderer gives the same bits as paraLLEl-RDP in all 127 RDP test programs, and in the six games compared from power-on.
 - Going back and running again, as online play does, gives the same result in those games, down to the byte.
+- All 4,742 checks of nemu64-test pass: the processor, the RSP, memory and registers, with many oddities of the real console. Of its 1,639 further checks of exact timing, 680 pass, as many as in ares.
+- Snapper64 compares pictures with ones that a real console drew. 4,214 of 6,632 are right, among them all 3,888 of ordinary triangles. The others draw triangles in a mode for rectangles, leave out commands or colours that games normally send, or look into the graphics chip itself.
 - Of 170 programs that test the processor and the RSP, 146 give the right result. Of the others, 16 compare registers with what one particular console showed after power-on, six use reserved RSP instructions that no known game does, and two want timing that is exact to the cycle. On those two, the middle error is 0.7 % for whole numbers and 1.6 % for floating point.
 
 ## Licence and credits

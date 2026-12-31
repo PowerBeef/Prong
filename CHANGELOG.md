@@ -2,6 +2,11 @@
 
 A version is released by itself once its part below is written and it has passed the tests. See "Release it" in the [README](README.md).
 
+## 1.7.1
+
+- Prong now passes all 4,742 checks of nemu64-test, a program that checks an emulator against what the real console does. Version 1.7.0 failed 38 of them. They were about rare things: filling memory by repetition, unusual addresses, errors right after two jumps in a row, and one flag after a division.
+- No game is known to need this. Seven games play exactly as before.
+
 ## 1.7.0
 
 - From its second start on, a game has its small drawing programs ready from the first picture. Until now a big one had to draw everything for the first seconds. That should matter most on phones, but it is not measured there yet.

@@ -43,6 +43,13 @@ API u8* web_rdram() { return rdram.ram.data; }
 API u32 web_rdram_size() { return rdram.ram.size; }
 API u32 web_pc() { return cpu.ipu.pc; }
 API const char* web_title() { return title.data(); }
+API u32 web_register(u32 n) { return cpu.ipu.r[n & 31].u32; }  // for tests
+
+// What homebrew prints for a debugger is kept once somebody listens, up to 1 MB. web_said() hands it over.
+static std::string said, given; static bool listens;
+namespace ares::Nintendo64 { auto webSay(char c) -> void { if(listens && c && said.size() < 1 << 20) said.push_back(c); } }
+API void web_listen(bool on) { listens = on; said = given = {}; }
+API const char* web_said() { given = std::move(said); said = {}; return given.c_str(); }
 
 static auto bootWithoutFirmware() -> void {
   // The console's boot chips (PIF and CIC) hand over to the cartridge's own loader. Their work is recreated here,
