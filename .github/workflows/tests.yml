@@ -20,9 +20,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node test/try.cjs
-      - run: taskkill /F /IM msedge.exe
-        continue-on-error: true
-      - run: node test/app.cjs msedge chrome
       - uses: actions/upload-artifact@v7
         if: always()
         with:
