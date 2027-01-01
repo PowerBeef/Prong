@@ -5,14 +5,14 @@
 // It also opens the downloaded page straight from the disk.
 // app.cjs [chrome] [msedge] [lab]    without a name: Chrome and Edge, and on Linux the browser of the other tests
 // The browser's own DevTools protocol does what a hand does in the browser's menu and in the folder with the file.
-// Edge on Windows refuses the part with the file. There, Prong gets the file without the double click, so what Prong does with it
-// is tested and what Edge does isn't. The test also opens the file as Windows does, and only tells what came of it.
+// On Windows, a file is also opened with the very command that Windows has for it, and the browser's questions are answered
+// as a hand would. If the browser refuses a file from the protocol, that command alone shows whether a double click works.
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { execFileSync, spawn } = require('child_process');
+const { execFile, execFileSync, spawn } = require('child_process');
 const { pathToFileURL } = require('url');
 const { chromium } = require('playwright');
 const B = require('./broker.cjs');
@@ -45,31 +45,63 @@ async function screen() {
   return x;
 }
 
-// What Windows does for a double click on a file of an installed app. Edge may ask first, so Enter answers it after a while.
-// Two pictures of the screen show what there was to see. Says how far it got.
-async function asWindows(profile, file, arrived) {
-  const shell = command => execFileSync('powershell', ['-NoProfile', '-Command', command], { stdio: 'ignore', timeout: 30000 });
-  const picture = n => {
-    const to = path.join(L.out, `desktop-edge-file-${n}.png`);
-    shell(
-      `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $s = [Windows.Forms.SystemInformation]::VirtualScreen; $b = New-Object Drawing.Bitmap $s.Width,$s.Height; ` +
-        `[Drawing.Graphics]::FromImage($b).CopyFromScreen($s.Left, $s.Top, 0, 0, $b.Size); $b.Save('${to}')`
-    );
+// ---- a hand on Windows ----
+const windowsToo = process.platform == 'win32';
+const powershell = (script, seconds = 60) =>
+  new Promise(done => {
+    const code = Buffer.from(script, 'utf16le').toString('base64');
+    execFile('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', code], { timeout: seconds * 1000 }, (error, said) => done(said.trim() || (error ? 'PowerShell: ' + error.message.slice(-200) : '')));
+  });
+const picture = called =>
+  powershell(`
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $s = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $b = New-Object System.Drawing.Bitmap $s.Width, $s.Height
+    [System.Drawing.Graphics]::FromImage($b).CopyFromScreen($s.Left, $s.Top, 0, 0, $b.Size)
+    $b.Save('${path.join(L.out, `desktop-${called}.png`)}')`);
+// Presses a button of the browser's own, not of the page, once it is there. Says its name, or which buttons there were.
+const press = (wanted, seconds) =>
+  powershell(
+    `
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $element = [System.Windows.Automation.AutomationElement]
+    $every = [System.Windows.Automation.Condition]::TrueCondition
+    $button = New-Object System.Windows.Automation.PropertyCondition($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+    $end = (Get-Date).AddSeconds(${seconds})
+    do {
+      $seen = @()
+      foreach ($window in $element::RootElement.FindAll('Children', $every)) {
+        if ($window.Current.ClassName -notlike 'Chrome_WidgetWin*') { continue }
+        foreach ($b in $window.FindAll('Descendants', $button)) {
+          $name = $b.Current.Name
+          $seen += $name
+          if ($name -match '${wanted}') {
+            try {
+              $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+              Write-Output "pressed $name"
+            } catch { Write-Output "could not press $name" }
+            exit
+          }
+        }
+      }
+      Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $end)
+    Write-Output ('not there, only: ' + (($seen | Select-Object -Unique) -join ', '))`,
+    seconds + 60
+  );
+// The command that Windows runs for a double click on such a file. Other browsers can have one as well, so it has to be
+// the one of this profile.
+function commandFor(ending, folder) {
+  const look = (key, ...more) => {
+    try {
+      return execFileSync('reg', ['query', 'HKCU\\Software\\Classes\\' + key, ...more], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch {
+      return '';
+    }
   };
-  const id = [...crypto.createHash('sha256').update(manifestId).digest().subarray(0, 16)].map(b => String.fromCharCode(97 + (b >> 4), 97 + (b & 15))).join('');
-  const edge = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].map(p => path.join(p || '', 'Microsoft/Edge/Application/msedge.exe')).find(fs.existsSync);
-  if (!edge) return 'Edge is somewhere else';
-  spawn(edge, [`--user-data-dir=${profile}`, '--profile-directory=Default', `--app-id=${id}`, file], { stdio: 'ignore', detached: true }).unref();
-  const comes = async ms => {
-    for (let i = 0; i < ms / 500; i++, await wait(500)) if (await arrived()) return true;
-    return false;
-  };
-  if (await comes(10000)) return 'the file arrives';
-  picture(1);
-  shell(`(New-Object -ComObject WScript.Shell).SendKeys('{ENTER}')`);
-  const late = await comes(10000);
-  picture(2);
-  return late ? 'the file arrives after a question, which Enter answered' : 'the file does not arrive by itself. The pictures of the screen show why';
+  const programs = [...look(ending + '\\OpenWithProgids').matchAll(/^ {4}(.+?) {4}REG_/gm)].map(m => m[1]);
+  const commands = programs.map(p => look(p + '\\shell\\open\\command', '/ve').match(/REG_(?:EXPAND_)?SZ\s+(.+)/)?.[1].trim());
+  return { command: commands.find(c => c?.includes(path.basename(folder))), commands, programs };
 }
 
 async function test(name) {
@@ -132,6 +164,14 @@ async function test(name) {
       return [matchMedia('(display-mode:standalone)').matches, Launch.installed(), /Prong is installed/.test(says), !/Install Prong/.test(says + shown)];
     });
     ok('it starts without a connection, in its own window', own.every(Boolean), own);
+    // The first time, Edge on Windows asks where it may put the app. That covers a part of Prong until it is answered.
+    if (windowsToo && name == 'msedge') {
+      const answer = await press('^Don.t allow$', 20);
+      console.log('     Edge asks where it may put Prong:', answer);
+      if (!answer.startsWith('pressed')) await powershell(`(New-Object -ComObject WScript.Shell).SendKeys('{ESC}')`);
+      await wait(1000);
+      await picture('msedge-asked');
+    }
 
     // ---- files ----
     const file = (called, change) => {
@@ -154,14 +194,9 @@ async function test(name) {
         try {
           return await ask('launchFilesInApp', { files });
         } catch (error) {
-          if (name != 'msedge' || process.platform != 'win32' || !/Failed to launch/.test(error.message)) throw error;
+          if (name != 'msedge' || !windowsToo || !/Failed to launch/.test(error.message)) throw error;
           clicks = false;
-          const came = await asWindows(profile, files[0], async () => {
-            for (const p of windows()) if (await p.evaluate(() => games.length > 0).catch(() => false)) return true;
-          }).catch(e => String(e.message || e).slice(0, 200));
-          console.log(`     Edge on Windows refuses a double click from a test. As Windows does it: ${came}`);
-          console.log('     From here on, Prong gets the files without one');
-          for (const p of windows()) if (p != app) await p.close();
+          console.log('     Edge refuses a file from the test. Prong gets it without Edge, and Windows opens one below');
         }
       if (!windows().length) app = await opened(() => ask('launch'));
       const list = files.map(f => [path.basename(f), fs.readFileSync(f).toString('base64')]);
@@ -210,6 +245,23 @@ async function test(name) {
     app = windows().at(-1);
     ok(how + ' also opens Prong, and goes on where the game was left', (await plays(app, 'Robin')) && (await app.evaluate(() => Launch.installed())), app && (await state(app)));
     await app.close();
+
+    // ---- opened by Windows itself ----
+    if (windowsToo) {
+      const { command, ...others } = commandFor('.z64', folder);
+      ok('Windows has a command for a double click on a game', command?.includes('%1'), others);
+      if (command) {
+        console.log('     ' + command);
+        spawn('cmd', ['/d', '/s', '/c', `"${command.replace('%1', quilt)}"`], { stdio: 'ignore', detached: true, windowsVerbatimArguments: true }).unref();
+        const answer = press('^(Open|Allow)$', 20); // the browser may ask whether the app may open files
+        for (let i = 0; i < 120 && !windows().length; i++) await wait(500);
+        console.log('     The browser asks about the file:', await answer);
+        app = windows().at(-1);
+        await picture(name + '-file');
+        ok('  which opens Prong and plays it', app && (await plays(app, 'Quilt')), app && (await state(app)));
+        await app?.close();
+      }
+    }
 
     // ---- from the disk ----
     const disk = path.join(folder, 'My games é', 'Prong.html');
