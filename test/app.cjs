@@ -4,9 +4,9 @@
 // - a link to a room opens in it as well
 // It also opens the downloaded page straight from the disk.
 // app.cjs [chrome] [msedge] [lab]    without a name: Chrome and Edge, and on Linux the browser of the other tests
-// The browser's own DevTools protocol does what a hand does in the browser's menu and in the folder with the file.
-// On Windows, a file is also opened with the very command that Windows has for it, and the browser's questions are answered
-// as a hand would. If the browser refuses a file from the protocol, that command alone shows whether a double click works.
+// The browser's own DevTools protocol does what a hand does in the browser's menu and in the folder with the file. On Windows,
+// where Edge refuses files that come from the protocol, the file is opened with the very command that Windows has for a double
+// click, and the browser's questions are answered as a hand would.
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
@@ -188,36 +188,44 @@ async function test(name) {
     });
     const broken = path.join(folder, 'Broken.z64');
     fs.writeFileSync(broken, 'not a game');
-    let clicks = true;
-    const open = async (...files) => {
-      if (clicks)
-        try {
-          return await ask('launchFilesInApp', { files });
-        } catch (error) {
-          if (name != 'msedge' || !windowsToo || !/Failed to launch/.test(error.message)) throw error;
-          clicks = false;
-          console.log('     Edge refuses a file from the test. Prong gets it without Edge, and Windows opens one below');
-        }
-      if (!windows().length) app = await opened(() => ask('launch'));
-      const list = files.map(f => [path.basename(f), fs.readFileSync(f).toString('base64')]);
-      await app.evaluate(async list => {
-        const files = await Promise.all(list.map(async ([name, data]) => new File([await (await fetch('data:;base64,' + data)).arrayBuffer()], name)));
-        Launch.open(files).catch(oops);
-      }, list);
+    let opens = 0;
+    let asks = 20; // so many seconds the browser's question gets to appear
+    const open = async at => {
+      if (!windowsToo) return ask('launchFilesInApp', { files: [at] });
+      const first = !opens++;
+      const { command, ...others } = commandFor(path.extname(at), folder);
+      if (first) ok('Windows has a command for a double click on a game', command?.includes('%1'), others);
+      if (!command) throw new Error('no command for ' + at);
+      spawn('cmd', ['/d', '/s', '/c', `"${command.replace('%1', at)}"`], { stdio: 'ignore', detached: true, windowsVerbatimArguments: true }).unref();
+      if (first) {
+        await wait(5000);
+        await picture(name + '-file');
+      }
+      const answer = await press('^(Open|Allow)$', asks);
+      if (first) console.log('     The browser asks about the file:', answer);
+      if (!answer.startsWith('pressed')) asks = 3;
     };
     const plays = (p, called) => p.waitForFunction(n => Player.game?.name == n && Player.running && Player.stat?.fps > 0, called, { timeout: 120000 }).then(() => true, () => false);
     const state = p => p.evaluate(() => [Player.game?.name, Player.running, games.map(g => g.name).join(), $('toast').textContent, $('sheet').open && $('sheet').innerText.slice(0, 200)]);
 
+    const hearToasts = p =>
+      p.evaluate(() => {
+        window.toasts = [];
+        new MutationObserver(() => toasts.push($('toast').textContent)).observe($('toast'), { childList: true, characterData: true, subtree: true });
+      });
+    const told = what => app.waitForFunction(what => toasts.some(t => t.includes(what)), what, { timeout: 20000 }).then(() => true, () => false);
+    await hearToasts(app);
+
     await open(quilt);
-    const how = clicks ? 'a double click on a game' : 'being handed a game';
-    ok(how + ' adds it and plays it', await plays(app, 'Quilt'), await state(app));
+    const first = await plays(app, 'Quilt');
+    if (windowsToo && !first) await picture(name + '-file-later');
+    ok('a double click on a game adds it and plays it', first, [windows().length, await state(app)]);
     await app.evaluate(() => menu());
     await app.waitForFunction(() => $('sheet').open && !Player.running);
     await open(quilt);
     ok('  the same one again goes back to the game', (await plays(app, 'Quilt')) && !(await app.evaluate(() => $('sheet').open)), await state(app));
     await open(broken);
-    const told = await app.waitForFunction(() => /not a Nintendo 64 cartridge/.test($('toast').textContent), null, { timeout: 20000 }).then(() => true, () => false);
-    ok('  a file that is no game says so, and the game goes on', told && (await app.evaluate(() => Player.running && Player.game.name == 'Quilt')), await state(app));
+    ok('  a file that is no game says so, and the game goes on', (await told('not a Nintendo 64 cartridge')) && (await app.evaluate(() => Player.running && Player.game.name == 'Quilt')), await state(app));
     await open(robin);
     const kept = (await plays(app, 'Robin')) && (await app.evaluate(async () => !!(await momentOf(games.find(g => g.name == 'Quilt')))));
     ok('  another one takes its place, and the moment in the first is kept', kept, await state(app));
@@ -228,40 +236,23 @@ async function test(name) {
       Net.room = { stop() {} };
     });
     await open(quilt);
-    await app.waitForFunction(() => /This game goes on/.test($('toast').textContent), null, { timeout: 20000 }).catch(() => {});
-    ok('  nobody is taken out of a game with others', await app.evaluate(() => Player.running && Player.game.name == 'Robin' && /Quilt is in your library/.test($('toast').textContent)), await state(app));
+    const heard = (await told('This game goes on')) && (await told('Quilt is in your library'));
+    ok('  nobody is taken out of a game with others', heard && (await app.evaluate(() => Player.running && Player.game.name == 'Robin')), await state(app));
     await app.evaluate(() => {
       Net.room = window.before;
     });
 
     // ---- a link to a room ----
-    await ask('launch', { url: home + '#join-ABCDEF' });
+    const refused = await ask('launch', { url: home + '#join-ABCDEF' }).then(() => '', e => e.message); // Edge can wait for a page that is already there
     const joins = await app.waitForFunction(() => /Joining ABCDEF/.test($('sheet').innerText) || $('roomCode')?.value == 'ABCDEF', null, { timeout: 30000 }).then(() => true, () => false);
-    ok('a link to a room opens in the same window', joins && windows().length == 1, await state(app));
+    ok('a link to a room opens in the same window', joins && windows().length == 1, [refused, await state(app)]);
 
     // ---- opened by a file ----
     await app.close();
     app = await opened(() => open(robin));
     app = windows().at(-1);
-    ok(how + ' also opens Prong, and goes on where the game was left', (await plays(app, 'Robin')) && (await app.evaluate(() => Launch.installed())), app && (await state(app)));
+    ok('a double click on a game also opens Prong, and goes on where the game was left', (await plays(app, 'Robin')) && (await app.evaluate(() => Launch.installed())), app && (await state(app)));
     await app.close();
-
-    // ---- opened by Windows itself ----
-    if (windowsToo) {
-      const { command, ...others } = commandFor('.z64', folder);
-      ok('Windows has a command for a double click on a game', command?.includes('%1'), others);
-      if (command) {
-        console.log('     ' + command);
-        spawn('cmd', ['/d', '/s', '/c', `"${command.replace('%1', quilt)}"`], { stdio: 'ignore', detached: true, windowsVerbatimArguments: true }).unref();
-        const answer = press('^(Open|Allow)$', 20); // the browser may ask whether the app may open files
-        for (let i = 0; i < 120 && !windows().length; i++) await wait(500);
-        console.log('     The browser asks about the file:', await answer);
-        app = windows().at(-1);
-        await picture(name + '-file');
-        ok('  which opens Prong and plays it', app && (await plays(app, 'Quilt')), app && (await state(app)));
-        await app?.close();
-      }
-    }
 
     // ---- from the disk ----
     const disk = path.join(folder, 'My games é', 'Prong.html');
