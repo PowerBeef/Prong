@@ -71,7 +71,7 @@ def script(text):
 wasm = read(core + 'out/core.wasm', 'rb')
 shaders = read(core + 'rdp/out/shaders.json')
 engine = '\n'.join([sources(core, ['gpu.js', 'out/core.js']), sources(here + '/', ['hand.js', 'pace.js', 'worker.js'])])
-app = sources(here + '/', [n + '.js' for n in ('store', 'layout', 'pads', 'keys', 'net', 'queue', 'sound', 'main', 'desk', 'steer', 'report', 'together')])
+app = sources(here + '/', [n + '.js' for n in ('store', 'layout', 'pads', 'keys', 'net', 'queue', 'sound', 'main', 'launch', 'desk', 'steer', 'report', 'together')])
 worklet = read(here + '/queue.js') + read(here + '/worklet.js')
 demo = read(root + '/demo/bumper.z64', 'rb')
 label = read(here + '/icons/demo.webp', 'rb')
@@ -118,6 +118,14 @@ def picture(size):
 
 
 look = {'display': 'fullscreen', 'background_color': '#14151c', 'theme_color': '#14151c'}
+# A computer gets its own description: a window instead of the whole screen, an icon with round corners, the files that open with a
+# double click, and one window for all of them. Phones don't get that last part. Chrome on Android may know it without handing
+# over the link that was opened, and a link to a room would go nowhere.
+computer = {
+    'display': 'standalone',
+    'file_handlers': [{'action': './', 'accept': {'application/x-n64-rom': ['.z64', '.n64', '.v64']}}],
+    'launch_handler': {'client_mode': ['focus-existing', 'auto']},
+}
 if site:
     docs = root + '/docs'
     os.makedirs(docs, exist_ok=True)
@@ -125,11 +133,16 @@ if site:
     shutil.copy(here + '/sw.js', docs + '/sw.js')
     for n in ('180', '192', '512'):
         shutil.copy(f'{here}/icons/{n}.png', f'{docs}/icon-{n}.png')
+    for n in ('256', '512'):
+        shutil.copy(f'{here}/icons/app-{n}.png', f'{docs}/app-{n}.png')
     icons = [icon('icon-192.png', 192, 'any'), icon('icon-512.png', 512, 'any maskable')]
     manifest = {'id': '/Prong/', 'name': 'Prong', 'short_name': 'Prong', 'description': about, **look, 'start_url': './', 'scope': './', 'icons': icons}
     write(docs + '/manifest.webmanifest', json.dumps(manifest, indent=1) + '\n')
+    icons = [icon('app-256.png', 256, 'any'), icon('app-512.png', 512, 'any'), icon('icon-512.png', 512, 'maskable')]
+    write(docs + '/computer.webmanifest', json.dumps({**manifest, **computer, 'icons': icons}, indent=1) + '\n')
     head = (
         '<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-180.png"><link rel="manifest" href="manifest.webmanifest">'
+        "<script>if (!matchMedia('(pointer:coarse)').matches) document.querySelector('link[rel=manifest]').href = 'computer.webmanifest';</script>"
         f'<link rel="canonical" href="{address}"><meta property="og:title" content="Prong"><meta property="og:description" content="{about}">'
         f'<meta property="og:url" content="{address}"><meta property="og:type" content="website">'
         f'<meta property="og:image" content="{address}screens.png"><meta name="twitter:card" content="summary_large_image">'
@@ -141,7 +154,9 @@ else:
     app += f"""
 if (location.protocol.startsWith('http')) {{
   const m = {json.dumps(manifest)};
+  if (!isPhone) Object.assign(m, {json.dumps(computer)});
   m.start_url = m.scope = location.href.split(/[#?]/)[0];
+  if (m.file_handlers) m.file_handlers[0].action = m.start_url;
   const l = document.createElement('link');
   l.rel = 'manifest';
   l.href = URL.createObjectURL(new Blob([JSON.stringify(m)], {{ type: 'application/manifest+json' }}));

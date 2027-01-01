@@ -120,6 +120,11 @@ const unreached = async () => {
 
   // ---- every window ----
   let p = await open({ reducedMotion: 'reduce' });
+  // with everything that can be there, so also what shows where the browser can install Prong
+  await p.evaluate(() => {
+    Launch.offer = { prompt: async () => (window.asked = true) };
+    tellReady();
+  });
   const pages = {
     settings: () => settingsSheet(),
     controls: () => controlsSheet(),
@@ -251,7 +256,17 @@ const unreached = async () => {
   await p.keyboard.press('Enter');
   await p.keyboard.press('Escape');
 
-  // ---- words, and files from outside ----
+  // ---- installing, words, and files from outside ----
+  await p.click('#ready [data-do=install]');
+  const offer = await p.evaluate(() => [window.asked, $('ready').innerText.includes('Install'), Launch.parts()]);
+  ok('the button asks the browser to install Prong, once', offer[0] && !offer[1] && offer[2] == '', offer);
+  const dock = await p.evaluate(() => {
+    Launch.dock = true;
+    const parts = Launch.parts();
+    Launch.dock = false;
+    return parts;
+  });
+  ok('  Safari has another way, which the settings say', /Add to Dock/.test(dock), dock);
   const words = await p.evaluate(async pages => {
     let said = $('library').innerText;
     for (const show of pages) {

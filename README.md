@@ -33,7 +33,7 @@ Open <https://powerbeef.github.io/Prong/>. It needs a browser with WebGPU:
 | Windows, ChromeOS, Android | A current Chrome, Edge or another Chromium browser |
 | Linux | The same, with a newer Intel card, or an NVIDIA card on Wayland. With others, WebGPU has to be switched on in `chrome://flags` |
 
-Add it to the Home Screen to play full screen. Once opened, it also works offline: the stored copy opens at once, and a newer version is fetched behind it for the next time.
+On a phone, add it to the Home Screen to play full screen. On a computer, [install it as an app](#as-an-app). Once opened, it also works offline: the stored copy opens at once, and a newer version is fetched behind it for the next time.
 
 On a computer you can also [download `prong.html`](https://github.com/PowerBeef/Prong/releases/latest/download/prong.html) and open it from disk. On a phone, use the address above: phones often only show a preview of a downloaded page. To host it yourself, put the file on an `https` address, with `app/sw.js` next to it if it should work offline.
 
@@ -59,6 +59,12 @@ The bar under the game has the same with the mouse. It disappears after two seco
 Every key can be changed under Controls, and a second player can have keys on the same keyboard. Controllers made like the console's own are known by themselves: Nintendo's for the Switch, 8BitDo's, and the usual adapters. Most of these layouts come from a public list and haven't been tried on the real thing here. "Assign buttons" puts any of them right.
 
 Add your own cartridge files (`.z64`, `.n64`, `.v64` or a `.zip` of one). They stay on your device. **No commercial games are included, and please don't ask for any.**
+
+### As an app
+
+Chrome and Edge can install Prong: choose **Install Prong** below the game in the library, or the icon at the end of the address bar. In Safari on a Mac, choose **File**, then **Add to Dock**. Prong then has its own window and icon, and opens without a connection.
+
+In Chrome and Edge, a double click on a `.z64`, `.n64` or `.v64` file then plays it. If another program opens these files, choose Prong under "Open with" once.
 
 ## Build it
 
@@ -127,6 +133,7 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 | `phone` | What a picture costs an Android phone: the ARM instructions of Bumper Stars, counted on a make-believe phone that `test/phone/setup.sh` makes the first time. It fails when they grow by more than 3 % |
 | `desktop` | On Windows and a Mac: `core/check`, `core/picture`, `core/lost` and Snapper64 through Direct3D and Metal, and the finished page in the Chrome and Edge that are installed there. Every picture has to be the same as on Linux, dot by dot. Safari draws nothing on GitHub's Mac, so only its scripts are tested |
 | `site` | The website, with its offline copy, at its real address. Needs `openssl` |
+| `app` | Prong as an installed app: a browser really installs it, starts it without a connection, and opens files and links with it. Also the downloaded page, straight from the disk. Runs in Chrome and Edge on Windows and a Mac too. Linux needs `xvfb` |
 
 After a change that is meant to change them, `core/check`, `core/programs`, `core/suites`, `desktop` and `phone` write new values with `--write`. `node test/phones.cjs before.html` compares 593 phone and tablet screens of two builds, for changes that are meant for computers only. Set `CHROME` to use another browser. On a computer without a graphics card, `VK_DRIVER_FILES` can point to a software Vulkan driver, and `test/software-gpu.sh` makes a browser that uses it.
 

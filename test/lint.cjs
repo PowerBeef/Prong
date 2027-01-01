@@ -7,7 +7,7 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
-const app = ['store', 'layout', 'pads', 'keys', 'net', 'queue', 'sound', 'main', 'desk', 'steer', 'report', 'together'].map(n => `app/${n}.js`);
+const app = ['store', 'layout', 'pads', 'keys', 'net', 'queue', 'sound', 'main', 'launch', 'desk', 'steer', 'report', 'together'].map(n => `app/${n}.js`);
 const groups = [
   { files: app, globals: globals.browser },
   { files: ['core/gpu.js', 'app/hand.js', 'app/pace.js', 'app/worker.js'], globals: { ...globals.browser, N64Core: 'readonly' }, used: ['emulatorMain'] },

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Draws the mark, its loading animation, the wordmark and the app icon. Run after changing any of them; writes brand/*.svg and icons/icon.svg
+# Draws the mark, its loading animation, the wordmark and the app icons. Run after changing any of them; writes brand/*.svg and icons/*.svg
 import os
 from fontTools.ttLib import TTFont
 from fontTools.pens.svgPathPen import SVGPathPen
@@ -23,4 +23,9 @@ save('/brand/logo.svg',f'<svg viewBox="6 0 {x-6:.0f} 64" role="img" aria-label="
 # While a game loads the lines draw themselves, one after the other. Where that isn't animated they are simply there.
 strokes=''.join(f'<path d="M{X-r} {end-W/2}V{Y}A{r} {r} 0 1 1 {X} {Y+r}" pathLength="100" stroke="url(#l{k})" style="animation-delay:{i*.14}s"/>' for i,(k,r,end) in enumerate(LINES))
 save('/brand/boot.svg',f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><style>path{{fill:none;stroke-width:{W};stroke-linecap:round;stroke-dasharray:100 200;animation:d 2.2s cubic-bezier(.5,0,.2,1) infinite}}circle{{transform-origin:{X}px {Y}px;animation:p 2.2s .5s ease-in-out infinite}}@keyframes d{{0%{{stroke-dashoffset:104}}45%,70%{{stroke-dashoffset:0}}100%{{stroke-dashoffset:-104}}}}@keyframes p{{0%,100%{{transform:scale(.2)}}35%,60%{{transform:none}}}}@media(prefers-reduced-motion:reduce){{*{{animation:none!important}}}}</style>{defs("l")}{strokes}<circle cx="{X}" cy="{Y}" r="5.6" fill="url(#lr)"/></svg>')
-save('/icons/icon.svg',f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#3b3f5c"/><stop offset=".55" stop-color="#1b1d2b"/><stop offset="1" stop-color="#0d0e15"/></linearGradient><filter id="sh" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="1.6" stdDeviation="2" flood-color="#000" flood-opacity=".5"/></filter></defs><rect width="512" height="512" fill="url(#bg)"/><g transform="translate(101 97) scale(4.9)" filter="url(#sh)">{mark("i")}</g></svg>')
+# The icon that phones cut into their own shape, and the one for Windows and Linux, which show it as it is: with round corners, and
+# a larger mark, because a taskbar is small.
+GROUND='<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#3b3f5c"/><stop offset=".55" stop-color="#1b1d2b"/><stop offset="1" stop-color="#0d0e15"/></linearGradient><filter id="sh" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="1.6" stdDeviation="2" flood-color="#000" flood-opacity=".5"/></filter>'
+def tile(shape,place): return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs>{GROUND}</defs>{shape}<g transform="{place}" filter="url(#sh)">{mark("i")}</g></svg>'
+save('/icons/icon.svg',tile('<rect width="512" height="512" fill="url(#bg)"/>','translate(101 97) scale(4.9)'))
+save('/icons/app.svg',tile('<rect x="12" y="12" width="488" height="488" rx="112" fill="url(#bg)"/><rect x="14" y="14" width="484" height="484" rx="110" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="4"/>','translate(42 42) scale(6.5)'))

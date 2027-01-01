@@ -157,7 +157,7 @@ const names = 'a b z start l r cUp cDown cLeft cRight up down left right'.split(
   // ---- changing keys, and a second player ----
   await p.tapKey('Escape');
   await p.click('[data-do=controls]');
-  await p.click('[data-do=keys]');
+  await p.click('#sheet [data-do=keys]');
   await p.click('[data-s="1 a"]');
   ok('the page of the keys asks for one', /Press a key for A/.test(await p.sheet()), await p.sheet());
   await p.keyboard.press('KeyS');

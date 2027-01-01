@@ -403,23 +403,24 @@ function unreadable({ file, tried }) {
       })
   );
 }
-async function addFiles(files) {
-  let n = 0,
-    lost;
+async function addFiles(files, quiet = false) {
+  const added = [];
+  let lost;
   for (const f of files) {
     try {
       toast(`Reading ${f.name}`);
-      n += (await Cart.add(f)).length;
+      added.push(...(await Cart.add(f)));
     } catch (error) {
       if (error.tried) lost = error;
       oops(error);
     }
   }
   if (lost) unreadable(lost);
-  if (n) {
-    toast(n == 1 ? 'Cartridge added.' : `${n} cartridges added.`);
-    showLibrary();
+  if (added.length) {
+    if (!quiet) toast(added.length == 1 ? 'Cartridge added.' : `${added.length} cartridges added.`);
+    await showLibrary();
   }
+  return added;
 }
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => {
@@ -1389,6 +1390,7 @@ function settingsSheet(back) {
     <p>Some ${isPhone ? 'mobile ' : ''}networks block direct connections. If you have a TURN server, players can meet through it. Write its
     address, user name and password with spaces between them.</p>
     <input class="field" id="sRelay" placeholder="turn:example.org:3478 name password" autocapitalize="off" autocomplete="off" spellcheck="false"></details>
+    ${Launch.parts()}
     <h3>More</h3><div class="list"><button data-do="controls">Controls</button>
     <button data-do="backup">Save a backup, without the cartridge files</button><button data-do="restore">Load a backup</button>
     <button data-do="report">How Prong runs here</button></div>
@@ -1415,6 +1417,7 @@ function settingsSheet(back) {
           for (const s of body.querySelectorAll('.swatch')) s.setAttribute('aria-pressed', s == b);
         },
         controls: () => controlsSheet(back),
+        install: () => Launch.install(),
         backup,
         restore: () => pick(restore),
         report: () => reportSheet(back),

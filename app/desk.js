@@ -226,9 +226,11 @@ function tellReady() {
     return n < 0 ? `<p><span>${name}: press a button on it</span></p>` : `<p class="on"><span>${name} is player ${n + 1}</span></p>`;
   };
   const list = Pads.list().map(seat).join('') || '<p><span>No controller yet. Connect one and press a button.</span></p>';
-  $('ready').innerHTML = `<p class="on"><span>Keyboard ready</span><button class="text">See and change the keys</button></p>${list}`;
+  const app = Launch.offer ? '<p><span>Works as an app, too</span><button class="text" data-do="install">Install Prong</button></p>' : '';
+  $('ready').innerHTML =
+    `<p class="on"><span>Keyboard ready</span><button class="text" data-do="keys">See and change the keys</button></p>${list}${app}`;
 }
-$('ready').addEventListener('click', e => e.target.closest('.text') && keysSheet(null, '1', closeSheet));
+act($('ready'), { keys: () => keysSheet(null, '1', closeSheet), install: () => Launch.install() });
 tellReady();
 // Files over the window: it says that they can be let go here.
 function dragged(on) {

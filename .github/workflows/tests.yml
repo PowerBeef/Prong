@@ -77,7 +77,7 @@ jobs:
           - part: online and builds
             tests: builds life relay lag
           - part: failures and website
-            tests: failures site
+            tests: failures site app
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

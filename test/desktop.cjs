@@ -12,6 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const { pathToFileURL } = require('url');
 const { chromium } = require('playwright');
 const L = require('./lib.cjs');
 
@@ -126,6 +127,13 @@ async function test(name, b) {
     ok('the page says that there are no graphics', /WebGPU|graphics/.test(await says()), await says());
     console.log('     no graphics here, so no game was started. The page says:', await says());
     console.log((await b.run(() => Report.device())).map(([what, seen]) => `     ${what}: ${seen}`).join('\n'));
+    // The downloaded page, opened from the disk. Only told: nobody has seen yet whether Safari's driver lets that happen.
+    const disk = await b
+      .open(pathToFileURL(L.built).href)
+      .then(() => wait(3000))
+      .then(() => b.run(() => `${location.protocol} ${$('play') ? 'the library opens' : 'no library'}`))
+      .catch(error => 'not tried: ' + String(error.message || error).slice(0, 200));
+    console.log('     From the disk:', disk);
     return;
   }
 

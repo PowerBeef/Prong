@@ -2,6 +2,15 @@
 
 A version is released by itself once its part below is written and it has passed the tests. See "Release it" in the [README](README.md).
 
+## 1.10.0
+
+Prong as an app on a computer. Phones and tablets look and install as before.
+
+- Chrome and Edge install Prong with its own window and icon. The library and the settings offer it. In Safari, it is "Add to Dock".
+- A double click on a .z64, .n64 or .v64 file plays it in the installed Prong (Chrome and Edge only). It uses the window that is open. What you were playing is kept, and nobody is taken out of a game with others.
+- A link to a room opens in that window as well.
+- An icon with round corners for Windows and Linux.
+
 ## 1.9.0
 
 The look for computers. Phones and tablets look as before.

@@ -43,6 +43,7 @@ const page = [
   ['lag', 'online: a bad connection'],
   ['failures', 'broken graphics, engines, moments and storage'],
   ['site', 'as a website: offline copy and updates'],
+  ['app', 'as an installed app: its window, files, links, and from the disk'],
 ];
 
 const suites = [['core/suites', 'nemu64-test, Snapper64 and others', /pass/]];
@@ -52,6 +53,7 @@ const desktop = [
   ['core/lost', 'the graphics device taken away', /Consoles stay equal/, demo],
   ['core/suites', 'Snapper64: 6632 drawings', /pass/, 'snapper'],
   ['desktop', 'the page in the browsers of this computer'],
+  ['app', 'as an installed app: its window, files, links, and from the disk'],
 ];
 const phone = [['phone', 'what a picture costs an Android phone', /^ok/m]];
 
@@ -88,7 +90,7 @@ for (const [group, name, what, want, ...args] of tests) {
   if (!good && process.env.GITHUB_ACTIONS) console.log(`::error title=${name}::${what}: ${(text.match(/^(FAIL|PAGEERROR).*/m) || [''])[0].slice(0, 300)}`);
   if (!good) console.log(text.split('\n').filter(l => !/ warning |^Warning/.test(l)).slice(-40).join('\n'));
   else if (name == 'core/check') console.log(text.split('\n').filter(l => /per field|takes|drawn by/.test(l)).join('\n'));
-  else if (name == 'desktop') console.log(text);
+  else if (group == 'desktop' && /^(desktop|app)$/.test(name)) console.log(text);
   else if (name == 'core/suites') console.log(text.split('\n').filter(l => /pass|left out|better/.test(l)).join('\n'));
   else if (name == 'phone') console.log(text.split('\n').filter(l => /per field|meant to be/.test(l)).join('\n'));
   table.push(`| ${good ? '✅' : '❌'} | ${what} | ${seconds} |`);

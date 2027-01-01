@@ -528,6 +528,14 @@ const copyText = s =>
     () => toast('Select the text and copy it by hand.')
   );
 
+// A link to a room ends with its code.
+const roomIn = address => address.match(/#join-([A-Z0-9]{6})$/i)?.[1].toUpperCase();
+function meetAt(code) {
+  togetherSheet();
+  $('roomCode').value = code;
+  return joinRoom(code);
+}
+
 // ---- begin ----
 const Demo = {
   id: 'demo',
@@ -545,13 +553,12 @@ const Demo = {
   $('playTogether').onclick = () => togetherSheet();
   poll();
   await showLibrary();
-  const join = location.hash.match(/^#join-([A-Z0-9]{6})$/i);
-  if (join) {
+  const code = roomIn(location.href);
+  if (code) {
     history.replaceState(null, '', location.pathname + location.search);
-    togetherSheet();
-    $('roomCode').value = join[1].toUpperCase();
-    joinRoom(join[1]).catch(oops);
+    meetAt(code).catch(oops);
   }
+  Launch.listen();
   if (Store.memory) toast("This window doesn't keep anything. Games and saves are gone once it closes.");
   navigator.serviceWorker?.addEventListener('message', e => {
     if (e.data == 'newer') {
@@ -559,7 +566,7 @@ const Demo = {
       tellNewer();
     }
   });
-  if ('serviceWorker' in navigator && location.protocol == 'https:')
+  if ('serviceWorker' in navigator && (location.protocol == 'https:' || location.hostname == 'localhost'))
     // optional companion file: play without a connection
     navigator.serviceWorker.register('sw.js?page=' + encodeURIComponent(location.pathname.split('/').pop() || './')).catch(() => {});
 })().catch(oops);
