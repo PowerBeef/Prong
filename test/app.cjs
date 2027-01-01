@@ -59,11 +59,15 @@ const picture = called =>
     $b = New-Object System.Drawing.Bitmap $s.Width, $s.Height
     [System.Drawing.Graphics]::FromImage($b).CopyFromScreen($s.Left, $s.Top, 0, 0, $b.Size)
     $b.Save('${path.join(L.out, `desktop-${called}.png`)}')`);
-// Presses a button of the browser's own, not of the page, once it is there. Says its name, or which buttons there were.
+// Clicks on a button of the browser's own, not of the page, once it is there. Says its name, or which buttons there were. It has
+// to be the mouse, a moment after the question appears: the browsers ignore what could be a mistake or a program.
 const press = (wanted, seconds) =>
   powershell(
     `
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    Add-Type -Namespace Hand -Name Mouse -MemberDefinition '
+      [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+      [DllImport("user32.dll")] public static extern void mouse_event(uint what, uint x, uint y, uint data, System.UIntPtr more);'
     $element = [System.Windows.Automation.AutomationElement]
     $every = [System.Windows.Automation.Condition]::TrueCondition
     $button = New-Object System.Windows.Automation.PropertyCondition($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
@@ -76,10 +80,15 @@ const press = (wanted, seconds) =>
           $name = $b.Current.Name
           $seen += $name
           if ($name -match '${wanted}') {
-            try {
-              $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-              Write-Output "pressed $name"
-            } catch { Write-Output "could not press $name" }
+            Start-Sleep -Milliseconds 1200
+            $at = $b.Current.BoundingRectangle
+            if ($at.IsEmpty) { continue }
+            [Hand.Mouse]::SetCursorPos($at.X + $at.Width / 2, $at.Y + $at.Height / 2) | Out-Null
+            Start-Sleep -Milliseconds 100
+            [Hand.Mouse]::mouse_event(2, 0, 0, 0, [System.UIntPtr]::Zero)
+            [Hand.Mouse]::mouse_event(4, 0, 0, 0, [System.UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 500
+            Write-Output "pressed $name"
             exit
           }
         }
@@ -197,9 +206,9 @@ async function test(name) {
         await wait(5000);
         await picture(name + '-file');
       }
-      // The browser asks whether Prong may open the file. It doesn't always take the first answer.
+      // the browser asks whether Prong may open the file
       let answer = '';
-      for (let i = 0; i < 20 && (await arrivals()) <= before; i++) answer = await press('^Open$', 1);
+      for (let i = 0; i < 10 && (await arrivals()) <= before; i++) answer = await press('^Open$', 3);
       if ((await arrivals()) > before) return;
       await picture(`${name}-file-${asked}`);
       console.log('     no file arrives. The browser asks:', answer);
