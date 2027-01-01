@@ -78,7 +78,7 @@ const press = (wanted, seconds) =>
           if ($name -match '${wanted}') {
             try {
               $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-              Write-Output "pressed $name"
+              $r = $b.Current.BoundingRectangle; Write-Output "pressed $name in <$($window.Current.Name)> $($window.Current.ClassName) parent <$([System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($b).Current.Name)> at $($r.X),$($r.Y) $($r.Width)x$($r.Height) off $($b.Current.IsOffscreen) enabled $($b.Current.IsEnabled)"
             } catch { Write-Output "could not press $name" }
             exit
           }
@@ -129,7 +129,7 @@ const doubleClick = (file, program) =>
     if ($code) { Write-Output "Windows says $code" }`);
 
 async function test(name) {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'prong-app-'));
+  const folder = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'prong-app-'));
   const profile = path.join(folder, 'profile');
   const context = await chromium.launchPersistentContext(profile, {
     headless: false,
@@ -201,7 +201,7 @@ async function test(name) {
     ok('it starts without a connection, in its own window', own.every(Boolean), own);
     // The first time, Edge on Windows asks where it may put the app. That covers a part of Prong until it is answered.
     if (windowsToo && name == 'msedge') {
-      const answer = await press('^Don.t allow$', 20);
+      const answer = await press('^Allow$', 20);
       console.log('     Edge asks where it may put Prong:', answer);
       if (!answer.startsWith('pressed')) await powershell(`(New-Object -ComObject WScript.Shell).SendKeys('{ESC}')`);
       await wait(1000);
@@ -224,6 +224,7 @@ async function test(name) {
     const broken = path.join(folder, 'Broken.z64');
     fs.writeFileSync(broken, 'not a game');
     let program;
+    let shots = 0;
     const launches = async () => (await Promise.all(windows().map(p => p.evaluate(() => window.launches || []).catch(() => [])))).flat();
     const open = async at => {
       if (!windowsToo) return ask('launchFilesInApp', { files: [at] });
@@ -235,10 +236,11 @@ async function test(name) {
       const before = (await launches()).length;
       const said = [await doubleClick(at, program)];
       // The browser may ask whether the app may open files.
-      for (let i = 0; i < 12 && (await launches()).length <= before; i++) said.push(await press('^(Open|Allow)$', 1));
+      for (let i = 0; i < 5 && (await launches()).length <= before; i++) said.push(await press('^(Open|Allow)$', 1));
+      if (windowsToo) await picture(`${name}-${++shots}-${path.basename(at)[0]}`);
       console.log('     ', path.basename(at), JSON.stringify(said).slice(0, 700), JSON.stringify((await launches()).slice(before)));
     };
-    const plays = (p, called) => p.waitForFunction(n => Player.game?.name == n && Player.running && Player.stat?.fps > 0, called, { timeout: 120000 }).then(() => true, () => false);
+    const plays = (p, called) => p.waitForFunction(n => Player.game?.name == n && Player.running && Player.stat?.fps > 0, called, { timeout: 25000 }).then(() => true, () => false);
     const state = p => p.evaluate(() => [Player.game?.name, Player.running, games.map(g => g.name).join(), $('toast').textContent, $('sheet').open && $('sheet').innerText.slice(0, 200)]);
 
     const hearToasts = p =>

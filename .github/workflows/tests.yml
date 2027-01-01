@@ -19,15 +19,10 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: node test/app.cjs chrome msedge
-      - name: What Windows knows
-        if: always()
-        shell: pwsh
-        run: |
-          reg query HKCU\Software\Classes\.z64 /s
-          Get-ChildItem HKCU:\Software\Classes | Where-Object { $_.PSChildName -like 'AppX*' -or $_.PSChildName -like 'Chrome.*' } | ForEach-Object { reg query $_.Name /s }
-          Get-AppxPackage | Where-Object { $_.Name -match 'prong|localhost' -or $_.Publisher -match 'Edge' } | Format-List Name, PackageFullName, InstallLocation, Status
-          Get-AppxPackage | Where-Object { $_.Name -match 'prong|localhost' } | ForEach-Object { Get-Content (Join-Path $_.InstallLocation 'AppxManifest.xml') }
+      - run: node test/try.cjs
+      - run: taskkill /F /IM msedge.exe
+        continue-on-error: true
+      - run: node test/app.cjs msedge chrome
       - uses: actions/upload-artifact@v7
         if: always()
         with:
