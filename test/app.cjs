@@ -5,14 +5,14 @@
 // It also opens the downloaded page straight from the disk.
 // app.cjs [chrome] [msedge] [lab]    without a name: Chrome and Edge, and on Linux the browser of the other tests
 // The browser's own DevTools protocol does what a hand does in the browser's menu and in the folder with the file. On Windows,
-// where Edge refuses files that come from the protocol, the file is opened with the very command that Windows has for a double
-// click, and the browser's questions are answered as a hand would.
+// the test also opens files through the Explorer, as a double click does, and answers the browser's questions. Edge takes
+// them no other way there. (Asking Windows to open a file with Prong is not the same: Edge then leaves the file out.)
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { execFile, execFileSync, spawn } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const { pathToFileURL } = require('url');
 const { chromium } = require('playwright');
 const B = require('./broker.cjs');
@@ -46,7 +46,7 @@ async function screen() {
 }
 
 // ---- a hand on Windows ----
-const windowsToo = process.platform == 'win32';
+const onWindows = process.platform == 'win32';
 const powershell = (script, seconds = 60) =>
   new Promise(done => {
     const code = Buffer.from(script, 'utf16le').toString('base64');
@@ -59,11 +59,15 @@ const picture = called =>
     $b = New-Object System.Drawing.Bitmap $s.Width, $s.Height
     [System.Drawing.Graphics]::FromImage($b).CopyFromScreen($s.Left, $s.Top, 0, 0, $b.Size)
     $b.Save('${path.join(L.out, `desktop-${called}.png`)}')`);
-// Presses a button of the browser's own, not of the page, once it is there. Says its name, or which buttons there were.
+// Clicks on a button of the browser's own, not of the page, once it is there. Says its name, or which buttons there were. It has
+// to be the mouse, a moment after the question appears: the browsers ignore what could be a mistake or a program.
 const press = (wanted, seconds) =>
   powershell(
     `
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    Add-Type -Namespace Hand -Name Mouse -MemberDefinition '
+      [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+      [DllImport("user32.dll")] public static extern void mouse_event(uint what, uint x, uint y, uint data, System.UIntPtr more);'
     $element = [System.Windows.Automation.AutomationElement]
     $every = [System.Windows.Automation.Condition]::TrueCondition
     $button = New-Object System.Windows.Automation.PropertyCondition($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
@@ -76,10 +80,15 @@ const press = (wanted, seconds) =>
           $name = $b.Current.Name
           $seen += $name
           if ($name -match '${wanted}') {
-            try {
-              $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-              Write-Output "pressed $name"
-            } catch { Write-Output "could not press $name" }
+            Start-Sleep -Milliseconds 1200
+            $at = $b.Current.BoundingRectangle
+            if ($at.IsEmpty) { continue }
+            [Hand.Mouse]::SetCursorPos($at.X + $at.Width / 2, $at.Y + $at.Height / 2) | Out-Null
+            Start-Sleep -Milliseconds 100
+            [Hand.Mouse]::mouse_event(2, 0, 0, 0, [System.UIntPtr]::Zero)
+            [Hand.Mouse]::mouse_event(4, 0, 0, 0, [System.UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 500
+            Write-Output "pressed $name"
             exit
           }
         }
@@ -89,20 +98,6 @@ const press = (wanted, seconds) =>
     Write-Output ('not there, only: ' + (($seen | Select-Object -Unique) -join ', '))`,
     seconds + 60
   );
-// The command that Windows runs for a double click on such a file. Other browsers can have one as well, so it has to be
-// the one of this profile.
-function commandFor(ending, folder) {
-  const look = (key, ...more) => {
-    try {
-      return execFileSync('reg', ['query', 'HKCU\\Software\\Classes\\' + key, ...more], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    } catch {
-      return '';
-    }
-  };
-  const programs = [...look(ending + '\\OpenWithProgids').matchAll(/^ {4}(.+?) {4}REG_/gm)].map(m => m[1]);
-  const commands = programs.map(p => look(p + '\\shell\\open\\command', '/ve').match(/REG_(?:EXPAND_)?SZ\s+(.+)/)?.[1].trim());
-  return { command: commands.find(c => c?.includes(path.basename(folder))), commands, programs };
-}
 
 async function test(name) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'prong-app-'));
@@ -114,9 +109,22 @@ async function test(name) {
     args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--window-size=1300,820', ...(name == 'lab' ? ['--use-webgpu-adapter=swiftshader', '--enable-features=Vulkan'] : [])],
   });
   const errors = [];
+  let uninstall = async () => {};
   const hear = p => p.on('pageerror', e => errors.push(String(e.stack || e).slice(0, 400)));
   context.pages().forEach(hear);
   context.on('page', hear);
+  // counts what the browser hands over
+  await context.addInitScript(() => {
+    window.launches = [];
+    const consume = window.LaunchQueue?.prototype.setConsumer;
+    if (!consume) return;
+    LaunchQueue.prototype.setConsumer = function (take) {
+      return consume.call(this, launch => {
+        launches.push(launch);
+        return take(launch);
+      });
+    };
+  });
   console.log(`\n${name} ${context.browser()?.version()}`);
   try {
     // ---- in the browser ----
@@ -139,6 +147,7 @@ async function test(name) {
     const steer = await context.newCDPSession(tab);
     const ask = (method, more) => steer.send('PWA.' + method, { manifestId, ...more });
     await ask('install');
+    uninstall = () => ask('uninstall'); // or Windows would ask which browser's Prong a file is for
     await ask('changeAppUserSettings', { displayMode: 'standalone' }); // what the browser's own question does
     const { fileHandlers } = await ask('getOsAppState');
     const ends = fileHandlers.flatMap(h => h.accepts.flatMap(a => a.fileExtensions)).sort();
@@ -165,7 +174,7 @@ async function test(name) {
     });
     ok('it starts without a connection, in its own window', own.every(Boolean), own);
     // The first time, Edge on Windows asks where it may put the app. That covers a part of Prong until it is answered.
-    if (windowsToo && name == 'msedge') {
+    if (onWindows && name == 'msedge') {
       const answer = await press('^Don.t allow$', 20);
       console.log('     Edge asks where it may put Prong:', answer);
       if (!answer.startsWith('pressed')) await powershell(`(New-Object -ComObject WScript.Shell).SendKeys('{ESC}')`);
@@ -188,23 +197,23 @@ async function test(name) {
     });
     const broken = path.join(folder, 'Broken.z64');
     fs.writeFileSync(broken, 'not a game');
-    let opens = 0;
-    let asks = 20; // so many seconds the browser's question gets to appear
-    const open = async at => {
-      if (!windowsToo) return ask('launchFilesInApp', { files: [at] });
-      const first = !opens++;
-      const { command, ...others } = commandFor(path.extname(at), folder);
-      if (first) ok('Windows has a command for a double click on a game', command?.includes('%1'), others);
-      if (!command) throw new Error('no command for ' + at);
-      spawn('cmd', ['/d', '/s', '/c', `"${command.replace('%1', at)}"`], { stdio: 'ignore', detached: true, windowsVerbatimArguments: true }).unref();
-      if (first) {
+    const arrivals = async () => (await Promise.all(windows().map(p => p.evaluate(() => launches.length).catch(() => 0)))).reduce((a, b) => a + b, 0);
+    let asked = 0;
+    const doubleClick = async at => {
+      const before = await arrivals();
+      spawn('explorer.exe', [at], { stdio: 'ignore', detached: true }).unref();
+      if (!asked++) {
         await wait(5000);
         await picture(name + '-file');
       }
-      const answer = await press('^(Open|Allow)$', asks);
-      if (first) console.log('     The browser asks about the file:', answer);
-      if (!answer.startsWith('pressed')) asks = 3;
+      // the browser asks whether Prong may open the file
+      let answer = '';
+      for (let i = 0; i < 10 && (await arrivals()) <= before; i++) answer = await press('^Open$', 3);
+      if ((await arrivals()) > before) return;
+      await picture(`${name}-file-${asked}`);
+      console.log('     no file arrives. The browser asks:', answer);
     };
+    const open = at => (onWindows && name == 'msedge' ? doubleClick(at) : ask('launchFilesInApp', { files: [at] }));
     const plays = (p, called) => p.waitForFunction(n => Player.game?.name == n && Player.running && Player.stat?.fps > 0, called, { timeout: 120000 }).then(() => true, () => false);
     const state = p => p.evaluate(() => [Player.game?.name, Player.running, games.map(g => g.name).join(), $('toast').textContent, $('sheet').open && $('sheet').innerText.slice(0, 200)]);
 
@@ -217,9 +226,7 @@ async function test(name) {
     await hearToasts(app);
 
     await open(quilt);
-    const first = await plays(app, 'Quilt');
-    if (windowsToo && !first) await picture(name + '-file-later');
-    ok('a double click on a game adds it and plays it', first, [windows().length, await state(app)]);
+    ok('a double click on a game adds it and plays it', await plays(app, 'Quilt'), [windows().length, await state(app)]);
     await app.evaluate(() => menu());
     await app.waitForFunction(() => $('sheet').open && !Player.running);
     await open(quilt);
@@ -243,9 +250,13 @@ async function test(name) {
     });
 
     // ---- a link to a room ----
-    const refused = await ask('launch', { url: home + '#join-ABCDEF' }).then(() => '', e => e.message); // Edge can wait for a page that is already there
-    const joins = await app.waitForFunction(() => /Joining ABCDEF/.test($('sheet').innerText) || $('roomCode')?.value == 'ABCDEF', null, { timeout: 30000 }).then(() => true, () => false);
-    ok('a link to a room opens in the same window', joins && windows().length == 1, [refused, await state(app)]);
+    // Edge on Windows can hold such a link back for half a minute when it comes from the protocol, and then says that it gave up.
+    const from = Date.now();
+    const sent = ask('launch', { url: home + '#join-ABCDEF' }).catch(() => {});
+    const joins = await app.waitForFunction(() => /Joining/.test($('sheet').innerText) || $('roomCode')?.value == 'ABCDEF', null, { timeout: 90000 }).then(() => true, () => false);
+    ok('a link to a room opens in the same window', joins && windows().length == 1, await state(app));
+    if (Date.now() - from > 10000) console.log(`     after ${Math.round((Date.now() - from) / 1000)} s`);
+    await sent;
 
     // ---- opened by a file ----
     await app.close();
@@ -253,6 +264,11 @@ async function test(name) {
     app = windows().at(-1);
     ok('a double click on a game also opens Prong, and goes on where the game was left', (await plays(app, 'Robin')) && (await app.evaluate(() => Launch.installed())), app && (await state(app)));
     await app.close();
+    if (onWindows && name != 'msedge') {
+      app = await opened(() => doubleClick(quilt));
+      ok('  and so it does from the Explorer', app && (await plays(app, 'Quilt')), app && (await state(app)));
+      await app?.close();
+    }
 
     // ---- from the disk ----
     const disk = path.join(folder, 'My games é', 'Prong.html');
@@ -267,6 +283,7 @@ async function test(name) {
     ok('  and remembers the game', (await tab.textContent('#play')) == 'Continue', await tab.textContent('#play'));
     ok('no errors on the page', !errors.length, errors);
   } finally {
+    await Promise.race([uninstall().catch(() => {}), wait(10000)]);
     await Promise.race([context.close(), wait(30000)]);
     fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
   }
