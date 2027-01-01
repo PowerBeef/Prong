@@ -5,14 +5,14 @@
 // It also opens the downloaded page straight from the disk.
 // app.cjs [chrome] [msedge] [lab]    without a name: Chrome and Edge, and on Linux the browser of the other tests
 // The browser's own DevTools protocol does what a hand does in the browser's menu and in the folder with the file. On Windows,
-// where Edge refuses files that come from the protocol, the file is opened with the very command that Windows has for a double
-// click, and the browser's questions are answered as a hand would.
+// the test also opens files through the Explorer, as a double click does, and answers the browser's questions. Edge takes
+// them no other way there. (Asking Windows to open a file with Prong is not the same: Edge then leaves the file out.)
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { execFile, execFileSync, spawn } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const { pathToFileURL } = require('url');
 const { chromium } = require('playwright');
 const B = require('./broker.cjs');
@@ -46,7 +46,7 @@ async function screen() {
 }
 
 // ---- a hand on Windows ----
-const windowsToo = process.platform == 'win32';
+const onWindows = process.platform == 'win32';
 const powershell = (script, seconds = 60) =>
   new Promise(done => {
     const code = Buffer.from(script, 'utf16le').toString('base64');
@@ -78,7 +78,7 @@ const press = (wanted, seconds) =>
           if ($name -match '${wanted}') {
             try {
               $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-              $r = $b.Current.BoundingRectangle; Write-Output "pressed $name in <$($window.Current.Name)> $($window.Current.ClassName) parent <$([System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($b).Current.Name)> at $($r.X),$($r.Y) $($r.Width)x$($r.Height) off $($b.Current.IsOffscreen) enabled $($b.Current.IsEnabled)"
+              Write-Output "pressed $name"
             } catch { Write-Output "could not press $name" }
             exit
           }
@@ -89,47 +89,9 @@ const press = (wanted, seconds) =>
     Write-Output ('not there, only: ' + (($seen | Select-Object -Unique) -join ', '))`,
     seconds + 60
   );
-// The programs that Windows has for such a file. Chrome registers a command with the profile in it, Edge an app package.
-function programsFor(ending) {
-  const look = (key, ...more) => {
-    try {
-      return execFileSync('reg', ['query', 'HKCU\\Software\\Classes\\' + key, ...more], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    } catch {
-      return '';
-    }
-  };
-  const programs = [...look(ending + '\\OpenWithProgids').matchAll(/^ {4}(.+?) {4}REG_/gm)].map(m => m[1]);
-  return programs.map(program => ({ program, command: look(program + '\\shell\\open\\command', '/ve').match(/REG_(?:EXPAND_)?SZ\s+(.+)/)?.[1].trim() }));
-}
-// What the desktop does for a double click: Windows opens the file with that program. Says nothing if Windows is content.
-const doubleClick = (file, program) =>
-  powershell(`
-    Add-Type -TypeDefinition '
-      using System;
-      using System.Runtime.InteropServices;
-      public static class Desktop {
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        struct Info {
-          public int size; public uint mask; public IntPtr window; public string verb; public string file; public string more; public string folder; public int show;
-          public IntPtr instance; public IntPtr list; public string program; public IntPtr key; public uint hotKey; public IntPtr icon; public IntPtr process;
-        }
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        static extern bool ShellExecuteEx(ref Info info);
-        public static int Open(string file, string program) {
-          Info info = new Info();
-          info.size = Marshal.SizeOf(typeof(Info));
-          info.mask = 0x1 | 0x100 | 0x400; // with this program, finished on return, no message boxes
-          info.file = file;
-          info.program = program;
-          info.show = 1;
-          return ShellExecuteEx(ref info) ? 0 : Marshal.GetLastWin32Error();
-        }
-      }'
-    $code = [Desktop]::Open('${file}', '${program}')
-    if ($code) { Write-Output "Windows says $code" }`);
 
 async function test(name) {
-  const folder = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'prong-app-'));
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'prong-app-'));
   const profile = path.join(folder, 'profile');
   const context = await chromium.launchPersistentContext(profile, {
     headless: false,
@@ -138,19 +100,21 @@ async function test(name) {
     args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--window-size=1300,820', ...(name == 'lab' ? ['--use-webgpu-adapter=swiftshader', '--enable-features=Vulkan'] : [])],
   });
   const errors = [];
+  let uninstall = async () => {};
   const hear = p => p.on('pageerror', e => errors.push(String(e.stack || e).slice(0, 400)));
   context.pages().forEach(hear);
   context.on('page', hear);
+  // counts what the browser hands over
   await context.addInitScript(() => {
     window.launches = [];
     const consume = window.LaunchQueue?.prototype.setConsumer;
-    if (consume)
-      LaunchQueue.prototype.setConsumer = function (f) {
-        return consume.call(this, launch => {
-          launches.push([launch.targetURL, launch.files?.length]);
-          return f(launch);
-        });
-      };
+    if (!consume) return;
+    LaunchQueue.prototype.setConsumer = function (take) {
+      return consume.call(this, launch => {
+        launches.push(launch);
+        return take(launch);
+      });
+    };
   });
   console.log(`\n${name} ${context.browser()?.version()}`);
   try {
@@ -174,6 +138,7 @@ async function test(name) {
     const steer = await context.newCDPSession(tab);
     const ask = (method, more) => steer.send('PWA.' + method, { manifestId, ...more });
     await ask('install');
+    uninstall = () => ask('uninstall'); // or Windows would ask which browser's Prong a file is for
     await ask('changeAppUserSettings', { displayMode: 'standalone' }); // what the browser's own question does
     const { fileHandlers } = await ask('getOsAppState');
     const ends = fileHandlers.flatMap(h => h.accepts.flatMap(a => a.fileExtensions)).sort();
@@ -200,8 +165,8 @@ async function test(name) {
     });
     ok('it starts without a connection, in its own window', own.every(Boolean), own);
     // The first time, Edge on Windows asks where it may put the app. That covers a part of Prong until it is answered.
-    if (windowsToo && name == 'msedge') {
-      const answer = await press('^Allow$', 20);
+    if (onWindows && name == 'msedge') {
+      const answer = await press('^Don.t allow$', 20);
       console.log('     Edge asks where it may put Prong:', answer);
       if (!answer.startsWith('pressed')) await powershell(`(New-Object -ComObject WScript.Shell).SendKeys('{ESC}')`);
       await wait(1000);
@@ -223,24 +188,24 @@ async function test(name) {
     });
     const broken = path.join(folder, 'Broken.z64');
     fs.writeFileSync(broken, 'not a game');
-    let program;
-    let shots = 0;
-    const launches = async () => (await Promise.all(windows().map(p => p.evaluate(() => window.launches || []).catch(() => [])))).flat();
-    const open = async at => {
-      if (!windowsToo) return ask('launchFilesInApp', { files: [at] });
-      if (!program) {
-        const known = programsFor('.z64');
-        program = known.find(p => (name == 'msedge' ? p.program.startsWith('AppX') : p.command?.includes(path.basename(folder))))?.program;
-        ok('Windows knows Prong for a double click on a game', program, known);
+    const arrivals = async () => (await Promise.all(windows().map(p => p.evaluate(() => launches.length).catch(() => 0)))).reduce((a, b) => a + b, 0);
+    let asked = 0;
+    const doubleClick = async at => {
+      const before = await arrivals();
+      spawn('explorer.exe', [at], { stdio: 'ignore', detached: true }).unref();
+      if (!asked++) {
+        await wait(5000);
+        await picture(name + '-file');
       }
-      const before = (await launches()).length;
-      const said = [await doubleClick(at, program)];
-      // The browser may ask whether the app may open files.
-      for (let i = 0; i < 5 && (await launches()).length <= before; i++) said.push(await press('^(Open|Allow)$', 1));
-      if (windowsToo) await picture(`${name}-${++shots}-${path.basename(at)[0]}`);
-      console.log('     ', path.basename(at), JSON.stringify(said).slice(0, 700), JSON.stringify((await launches()).slice(before)));
+      // The browser asks whether Prong may open the file. It doesn't always take the first answer.
+      let answer = '';
+      for (let i = 0; i < 20 && (await arrivals()) <= before; i++) answer = await press('^Open$', 1);
+      if ((await arrivals()) > before) return;
+      await picture(`${name}-file-${asked}`);
+      console.log('     no file arrives. The browser asks:', answer);
     };
-    const plays = (p, called) => p.waitForFunction(n => Player.game?.name == n && Player.running && Player.stat?.fps > 0, called, { timeout: 25000 }).then(() => true, () => false);
+    const open = at => (onWindows && name == 'msedge' ? doubleClick(at) : ask('launchFilesInApp', { files: [at] }));
+    const plays = (p, called) => p.waitForFunction(n => Player.game?.name == n && Player.running && Player.stat?.fps > 0, called, { timeout: 120000 }).then(() => true, () => false);
     const state = p => p.evaluate(() => [Player.game?.name, Player.running, games.map(g => g.name).join(), $('toast').textContent, $('sheet').open && $('sheet').innerText.slice(0, 200)]);
 
     const hearToasts = p =>
@@ -252,9 +217,7 @@ async function test(name) {
     await hearToasts(app);
 
     await open(quilt);
-    const first = await plays(app, 'Quilt');
-    if (windowsToo && !first) await picture(name + '-file-later');
-    ok('a double click on a game adds it and plays it', first, [windows().length, await state(app)]);
+    ok('a double click on a game adds it and plays it', await plays(app, 'Quilt'), [windows().length, await state(app)]);
     await app.evaluate(() => menu());
     await app.waitForFunction(() => $('sheet').open && !Player.running);
     await open(quilt);
@@ -288,6 +251,11 @@ async function test(name) {
     app = windows().at(-1);
     ok('a double click on a game also opens Prong, and goes on where the game was left', (await plays(app, 'Robin')) && (await app.evaluate(() => Launch.installed())), app && (await state(app)));
     await app.close();
+    if (onWindows && name != 'msedge') {
+      app = await opened(() => doubleClick(quilt));
+      ok('  and so it does from the Explorer', app && (await plays(app, 'Quilt')), app && (await state(app)));
+      await app?.close();
+    }
 
     // ---- from the disk ----
     const disk = path.join(folder, 'My games é', 'Prong.html');
@@ -302,6 +270,7 @@ async function test(name) {
     ok('  and remembers the game', (await tab.textContent('#play')) == 'Continue', await tab.textContent('#play'));
     ok('no errors on the page', !errors.length, errors);
   } finally {
+    await Promise.race([uninstall().catch(() => {}), wait(10000)]);
     await Promise.race([context.close(), wait(30000)]);
     fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
   }

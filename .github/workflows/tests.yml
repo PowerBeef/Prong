@@ -19,7 +19,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: node test/try.cjs
+      - run: node test/app.cjs chrome msedge
       - uses: actions/upload-artifact@v7
         if: always()
         with:
