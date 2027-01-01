@@ -175,7 +175,7 @@ index 5a4f9e8..8a96cdd 100644
    VFS::Pak pak;
    b1 pakDetectLatched;
 diff --git a/ares/n64/cpu/cpu.cpp b/ares/n64/cpu/cpu.cpp
-index 41964d4..509aa49 100644
+index 41964d4..340fd39 100644
 --- a/ares/n64/cpu/cpu.cpp
 +++ b/ares/n64/cpu/cpu.cpp
 @@ -1,9 +1,29 @@
@@ -222,7 +222,20 @@ index 41964d4..509aa49 100644
  #include "debugger.cpp"
  #include "serialization.cpp"
  #include "disassembler.cpp"
-@@ -80,7 +104,8 @@ auto CPU::flushCount() -> void {
+@@ -61,6 +85,12 @@ auto CPU::queueInsert(u32 event, u32 clocks) -> void {
+   if(queueTarget < jitClockTarget) jitClockTarget = queueTarget;
+ }
+ 
++//Counts from this moment, also when the RSP asks: its turn covers the same clocks as the CPU's before it.
++auto CPU::queueInsertFrom(Thread& thread, u32 event, u32 clocks) -> void {
++  s64 now = &thread == this ? Thread::clock : turn + thread.clock;
++  queueInsert(event, max<s64>(now, 0) + clocks);
++}
++
+ auto CPU::forceSynchronize() -> void {
+   jitClockTarget = 0;
+ }
+@@ -80,9 +110,11 @@ auto CPU::flushCount() -> void {
    stepCount(clocks);
  }
  
@@ -231,8 +244,19 @@ index 41964d4..509aa49 100644
 +PROFILE_NOINLINE auto CPU::synchronize() -> void {
    auto clocks = Thread::clock;
    auto counted = countClock;
++  turn = clocks;
    Thread::clock = 0;
-@@ -133,7 +158,7 @@ auto CPU::interruptPoll() -> void {
+   countClock = 0;
+   jitClockTarget = 0;
+@@ -114,6 +146,7 @@ auto CPU::synchronize() -> void {
+     case Queue::DD_BM_Request:  return dd.bmRequest();
+     case Queue::DD_Motor_Mode:  return dd.motorChange();
+     case Queue::GDB_Poll:      return cpu.gdbPoll();
++    case Queue::RDP_Sync:      return rdp.syncFinished();
+     }
+   });
+ 
+@@ -133,7 +166,7 @@ auto CPU::interruptPoll() -> void {
    }
  }
  
@@ -241,7 +265,7 @@ index 41964d4..509aa49 100644
    if(auto interrupts = scc.cause.interruptPending & scc.status.interruptMask) {
      if(scc.status.interruptEnable && !scc.status.exceptionLevel && !scc.status.errorLevel) {
        debugger.interrupt(scc.cause.interruptPending);
-@@ -157,23 +182,40 @@ auto CPU::instruction() -> bool {
+@@ -157,23 +190,40 @@ auto CPU::instruction() -> bool {
    auto access = devirtualize<Read, Word>(ipu.pc);
    if(!access) return true;
  
@@ -287,7 +311,7 @@ index 41964d4..509aa49 100644
    auto data = fetch(access);
    if (!data) return true;
    pipeline.begin();
-@@ -185,6 +227,7 @@ auto CPU::instruction() -> bool {
+@@ -185,6 +235,7 @@ auto CPU::instruction() -> bool {
  }
  
  auto CPU::instructionPrologue(u64 address, u32 instruction) -> void {
@@ -295,7 +319,7 @@ index 41964d4..509aa49 100644
    debugger.instruction(address, instruction);
  }
  
-@@ -213,6 +256,7 @@ auto CPU::power(bool reset) -> void {
+@@ -213,6 +264,7 @@ auto CPU::power(bool reset) -> void {
    icache.power(reset);
    dcache.power(reset);
    for(auto& entry : tlb.entry) entry = {}, entry.synchronize();
@@ -303,7 +327,7 @@ index 41964d4..509aa49 100644
    tlb.physicalAddress = 0;
    for(auto& r : ipu.r) r.u64 = 0;
    ipu.lo.u64 = 0;
-@@ -228,8 +272,10 @@ auto CPU::power(bool reset) -> void {
+@@ -228,8 +280,10 @@ auto CPU::power(bool reset) -> void {
    context.setMode();
  
    if constexpr(Accuracy::CPU::Recompiler) {
@@ -315,7 +339,7 @@ index 41964d4..509aa49 100644
    }
  }
 diff --git a/ares/n64/cpu/cpu.hpp b/ares/n64/cpu/cpu.hpp
-index b51000d..f461123 100644
+index b51000d..6c2faba 100644
 --- a/ares/n64/cpu/cpu.hpp
 +++ b/ares/n64/cpu/cpu.hpp
 @@ -1,5 +1,9 @@
@@ -328,7 +352,15 @@ index b51000d..f461123 100644
  struct CPU : Thread {
    Node::Object node;
  
-@@ -62,16 +66,19 @@ struct CPU : Thread {
+@@ -47,6 +51,7 @@ struct CPU : Thread {
+ 
+   auto gdbPoll() -> void;
+   auto queueInsert(u32 event, u32 clocks) -> void;
++  auto queueInsertFrom(Thread& thread, u32 event, u32 clocks) -> void;
+ 
+   auto instruction() -> bool;
+   auto instructionPrologue(u64 address, u32 instruction) -> void;
+@@ -62,16 +67,19 @@ struct CPU : Thread {
      u64 nextpc = 0;  //pc after next instruction
      u32 state  = 0;  //current branch state
      u32 nstate = 0;  //next branch state
@@ -350,7 +382,7 @@ index b51000d..f461123 100644
      auto exception() -> void { state |= EndBlock; }
      auto skip() -> void { pc += 4; nextpc = pc + 4; state |= EndBlock; }
      auto begin() -> void {
-@@ -225,7 +232,7 @@ struct CPU : Thread {
+@@ -225,7 +233,7 @@ struct CPU : Thread {
        u16  index;
        u32  words[8];
      } lines[512];
@@ -359,7 +391,7 @@ index b51000d..f461123 100644
  
    //dcache.cpp
    struct DataCache {
-@@ -233,7 +240,8 @@ struct CPU : Thread {
+@@ -233,7 +241,8 @@ struct CPU : Thread {
      struct Line;
      auto line(u64 vaddr) -> Line&;
      template<u32 Size> auto read(u64 vaddr, u32 paddr) -> u64;
@@ -369,7 +401,7 @@ index b51000d..f461123 100644
      auto power(bool reset) -> void;
  
      template<u32 Size> auto readDebug(u64 vaddr, u32 paddr) -> u64;
-@@ -245,6 +253,9 @@ struct CPU : Thread {
+@@ -245,6 +254,9 @@ struct CPU : Thread {
        auto setValid(bool on) -> void {
          if(on) tagKey |= 1u;
          else tagKey &= ~1u;
@@ -379,7 +411,7 @@ index b51000d..f461123 100644
        }
  
        auto hit(u32 paddr) const -> bool;
-@@ -253,6 +264,19 @@ struct CPU : Thread {
+@@ -253,6 +265,19 @@ struct CPU : Thread {
        template<u32 Size> auto read(u32 paddr) const -> u64;
        template<u32 Size> auto write(u32 paddr, u64 data) -> void;
  
@@ -399,7 +431,7 @@ index b51000d..f461123 100644
        u32  tagKey;
        u16  dirty;
        u16  index;
-@@ -264,7 +288,8 @@ struct CPU : Thread {
+@@ -264,7 +289,8 @@ struct CPU : Thread {
          u32 words[4];
        };
      } lines[512];
@@ -409,7 +441,7 @@ index b51000d..f461123 100644
  
    //tlb.cpp: Translation Lookaside Buffer
    struct TLB {
-@@ -299,6 +324,11 @@ struct CPU : Thread {
+@@ -299,6 +325,11 @@ struct CPU : Thread {
      auto store(u64 vaddr, bool noExceptions = false) -> PhysAccess;
      auto store(u64 vaddr, const Entry& entry, bool noExceptions = false) -> maybe<PhysAccess>;
  
@@ -421,7 +453,7 @@ index b51000d..f461123 100644
      struct TlbCache { ;
        static constexpr int entries = 4;
  
-@@ -329,7 +359,7 @@ struct CPU : Thread {
+@@ -329,7 +360,7 @@ struct CPU : Thread {
      } tlbCache;
  
      u32 physicalAddress;
@@ -430,7 +462,7 @@ index b51000d..f461123 100644
  
    //memory.cpp
    auto kernelSegment32(u32 vaddr) const -> Context::Segment;
-@@ -371,6 +401,8 @@ struct CPU : Thread {
+@@ -371,6 +402,8 @@ struct CPU : Thread {
    auto emuxException(u8 kind) -> void;
  
    template <u32 Size> auto readDebug(u64 vaddr) -> u64;
@@ -439,7 +471,7 @@ index b51000d..f461123 100644
    template <u32 Size> auto writeDebug(u64 vaddr, u64 data) -> bool;
  
    //serialization.cpp
-@@ -452,6 +484,12 @@ struct CPU : Thread {
+@@ -452,6 +485,12 @@ struct CPU : Thread {
      r64 lo;
      r64 hi;
      u64 pc;  //program counter
@@ -452,7 +484,7 @@ index b51000d..f461123 100644
    } ipu;
  
    //algorithms.cpp
-@@ -737,6 +775,11 @@ struct CPU : Thread {
+@@ -737,6 +776,11 @@ struct CPU : Thread {
      auto setFloatingPointMode(bool) -> void;
  
      r64 r[32];
@@ -464,7 +496,7 @@ index b51000d..f461123 100644
  
      struct Coprocessor {
        static constexpr u8 revision = 0x00;
-@@ -972,6 +1015,9 @@ struct CPU : Thread {
+@@ -972,6 +1016,9 @@ struct CPU : Thread {
    auto COP3() -> void;
    auto INVALID() -> void;
  
@@ -474,15 +506,17 @@ index b51000d..f461123 100644
    //recompiler.cpp, recompiler-fpu.cpp, recompiler-ipu.cpp
    struct Recompiler : recompiler::generic {
      CPU& self;
-@@ -1250,6 +1296,7 @@ struct CPU : Thread {
+@@ -1250,7 +1297,9 @@ struct CPU : Thread {
      std::vector<Section*> sections;
      std::vector<u8> sectionDirty;
    } recompiler{*this};
 +  #endif
    s64 jitClockTarget = 0;
++  s64 turn = 0;  //clocks of the turn that the other devices are catching up with
    s64 countClock = 0;
  
-@@ -1320,6 +1367,11 @@ struct CPU : Thread {
+   struct Disassembler {
+@@ -1320,6 +1369,11 @@ struct CPU : Thread {
      n64 excMask;
    } emuxState;
  
@@ -1387,7 +1421,7 @@ index 10c613b..8afff97 100644
      b1 line = 1;
      b1 mask;
 diff --git a/ares/n64/n64.hpp b/ares/n64/n64.hpp
-index e493fa3..abc1c6e 100644
+index e493fa3..e823dd7 100644
 --- a/ares/n64/n64.hpp
 +++ b/ares/n64/n64.hpp
 @@ -1,4 +1,10 @@
@@ -1422,6 +1456,14 @@ index e493fa3..abc1c6e 100644
  namespace ares::Nintendo64 {
    auto enumerate() -> std::vector<string>;
    auto load(Node::System& node, string name) -> bool;
+@@ -92,6 +105,7 @@ namespace ares::Nintendo64 {
+       DD_BM_Request,
+       DD_Motor_Mode,
+       GDB_Poll,
++      RDP_Sync,  //at the end, so that older save states keep their numbers
+     };
+   };
+   extern Queue queue;
 diff --git a/ares/n64/pif/hle.cpp b/ares/n64/pif/hle.cpp
 index 0e87d80..64bde1d 100644
 --- a/ares/n64/pif/hle.cpp
@@ -1466,7 +1508,7 @@ index d2d6da1..e06742d 100644
    auto dataCRC(std::span<const u8> data) const -> n8;
    auto descramble(n4 *buf, int size) -> void;
 diff --git a/ares/n64/rdp/io.cpp b/ares/n64/rdp/io.cpp
-index 58b63c0..7c351ca 100644
+index 58b63c0..49694ac 100644
 --- a/ares/n64/rdp/io.cpp
 +++ b/ares/n64/rdp/io.cpp
 @@ -55,7 +55,7 @@ auto RDP::readWord(u32 address, Thread& thread) -> u32 {
@@ -1478,7 +1520,15 @@ index 58b63c0..7c351ca 100644
      //DPC_TMEM_BUSY
      data.bit(0,23) = command.tmemBusy;
      if(&thread == &cpu) cpu.forceSynchronize();
-@@ -81,6 +81,8 @@ auto RDP::writeWord(u32 address, u32 data_, Thread& thread) -> void {
+@@ -66,6 +66,7 @@ auto RDP::readWord(u32 address, Thread& thread) -> u32 {
+ }
+ 
+ auto RDP::writeWord(u32 address, u32 data_, Thread& thread) -> void {
++  sender = &thread;
+   address = (address & 0x1f) >> 2;
+   n32 data = data_;
+ 
+@@ -81,6 +82,8 @@ auto RDP::writeWord(u32 address, u32 data_, Thread& thread) -> void {
      if(command.startValid) {
        command.current = command.start;
        command.startValid = 0;
@@ -1487,6 +1537,55 @@ index 58b63c0..7c351ca 100644
      }
      flushCommands();
      if(&thread == &cpu) cpu.forceSynchronize();
+@@ -195,6 +198,7 @@ auto RDP::IO::writeWord(u32 address, u32 data_, Thread& thread) -> void {
+ auto RDP::flushCommands() -> void {
+   if(command.freeze || command.crashed) return;
+   if(command.end <= command.current) return;
++  if(queue.contains(Queue::RDP_Sync)) queue.remove(Queue::RDP_Sync), syncFinished();
+   command.bufferBusy = 1;
+   command.pipeBusy = 1;
+   command.startGclk = 1;
+diff --git a/ares/n64/rdp/rdp.hpp b/ares/n64/rdp/rdp.hpp
+index d0b5773..879dfff 100644
+--- a/ares/n64/rdp/rdp.hpp
++++ b/ares/n64/rdp/rdp.hpp
+@@ -40,6 +40,7 @@ struct RDP : Thread, Memory::RCP<RDP> {
+   auto syncPipe() -> void;
+   auto syncTile() -> void;
+   auto syncFull() -> void;
++  auto syncFinished() -> void;
+   auto setKeyGB() -> void;
+   auto setKeyR() -> void;
+   auto setConvert() -> void;
+@@ -69,6 +70,9 @@ struct RDP : Thread, Memory::RCP<RDP> {
+   auto writeWord(u32 address, u32 data, Thread& thread) -> void;
+   auto flushCommands() -> void;
+ 
++  static constexpr u32 SyncClocks = 2048 * 3;  //longer than a turn of the CPU while the RSP runs (see Accuracy::CPU), and 0.2% of a picture
++  Thread* sender = nullptr;  //who wrote the last register
++
+   //serialization.cpp
+   auto serialize(serializer&) -> void;
+ 
+diff --git a/ares/n64/rdp/render.cpp b/ares/n64/rdp/render.cpp
+index d930fb9..7b89201 100644
+--- a/ares/n64/rdp/render.cpp
++++ b/ares/n64/rdp/render.cpp
+@@ -614,7 +614,14 @@ auto RDP::syncTile() -> void {
+ }
+ 
+ //0x29
++//Drawing takes no time here, but on the console this comes last: whoever sent the commands has long gone on. Games count on it.
++//Resident Evil 2 waits forever if it hears of the finished picture before the RSP task that sent it is over.
+ auto RDP::syncFull() -> void {
++  if(queue.contains(Queue::RDP_Sync)) queue.remove(Queue::RDP_Sync), syncFinished();
++  cpu.queueInsertFrom(*sender, Queue::RDP_Sync, SyncClocks);
++}
++
++auto RDP::syncFinished() -> void {
+   if(!command.crashed) {
+     mi.raise(MI::IRQ::DP);
+     command.bufferBusy = 0;
 diff --git a/ares/n64/rdram/rdram.hpp b/ares/n64/rdram/rdram.hpp
 index c718ec2..c3157ec 100644
 --- a/ares/n64/rdram/rdram.hpp
@@ -2106,6 +2205,24 @@ index 014e6a8..766eccb 100644
  
  #include <nall/intrinsics.hpp>
  #include <nall/stdint.hpp>
+diff --git a/nall/nall/priority-queue.hpp b/nall/nall/priority-queue.hpp
+index 17eb754..6918f36 100644
+--- a/nall/nall/priority-queue.hpp
++++ b/nall/nall/priority-queue.hpp
+@@ -93,6 +93,13 @@ struct priority_queue<T[Size]> {
+     return cycles;
+   }
+ 
++  auto contains(const T& event) const -> bool {
++    for(u32 i = 0; i < size; i++) {
++      if(heap[i].event == event && heap[i].valid) return true;
++    }
++    return false;
++  }
++
+   auto timeToNextEvent() const -> s32 {
+     if(!size) return 0x7fff'ffff;
+     return (s32)(heap[0].clock - clock);
 diff --git a/nall/nall/recompiler/generic/generic.hpp b/nall/nall/recompiler/generic/generic.hpp
 index b032bd5..e907306 100644
 --- a/nall/nall/recompiler/generic/generic.hpp

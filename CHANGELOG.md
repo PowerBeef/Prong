@@ -2,6 +2,10 @@
 
 A version is released by itself once its part below is written and it has passed the tests. See "Release it" in the [README](README.md).
 
+## 1.10.1
+
+- Resident Evil 2 no longer freezes when you start a new game. The graphics chip could report that it was done a moment before the chip that sends it its work, which never happens on the console. It now takes the time a small drawing takes, as the real one does. Other games that wait for both could have stopped the same way.
+
 ## 1.10.0
 
 Prong as an app on a computer. Phones and tablets look and install as before.

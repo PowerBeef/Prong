@@ -25,6 +25,7 @@ const core = [
   ['core/lost', 'the graphics device taken away', /Consoles stay equal/, demo],
   ['core/lost', 'the same without JSPI', /Consoles stay equal/, demo, 'nojspi'],
   ['core/programs', '170 processor programs'],
+  ['core/order', 'the RSP is done before the graphics chip'],
 ];
 const page = [
   ['plan', 'layout on 73 screens', /^0 with remarks/m],

@@ -119,6 +119,7 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 | `core/check` | The one-minute check: the console's memory and the screen at six points, and the work a field takes. It fails when a count grows by more than 5 % |
 | `pace` | The right number of the console's fields at every refresh of the display, and making up for delays |
 | `core/programs` | 170 processor programs by PeterLemon, by the PASS and FAIL on their screens. `programs.json` lists what doesn't pass yet |
+| `core/order` | The graphics chip is never done before the RSP task that sent it its work, over 24,000 small tasks |
 | `core/suites` | [nemu64-test](https://github.com/thelemmy/nemu64-test), [Snapper64](https://github.com/HailToDodongo/snapper64), [Dillon's n64-tests](https://github.com/Dillonb/n64-tests) and [n64_controller_test](https://github.com/Ryzee119/n64_controller_test). They are fetched or built the first time. `suites.json` lists what doesn't pass yet |
 | `core/translate` | Interpreted and translated code do the same: 20,000 random pieces of code, 10,000 random programs for the RSP, and a game played seven ways |
 | `core/safari` | The core in Safari's engine, with a fault in it that Prong has to notice |
