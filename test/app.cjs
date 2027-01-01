@@ -250,9 +250,12 @@ async function test(name) {
     });
 
     // ---- a link to a room ----
-    const sent = ask('launch', { url: home + '#join-ABCDEF' }).then(() => '', e => e.message); // Edge can take long to say that it did
-    const joins = await app.waitForFunction(() => /Joining/.test($('sheet').innerText) || $('roomCode')?.value == 'ABCDEF', null, { timeout: 30000 }).then(() => true, () => false);
+    // Edge on Windows can hold such a link back for half a minute when it comes from the protocol, and then says that it gave up.
+    const from = Date.now();
+    const sent = ask('launch', { url: home + '#join-ABCDEF' }).catch(() => {});
+    const joins = await app.waitForFunction(() => /Joining/.test($('sheet').innerText) || $('roomCode')?.value == 'ABCDEF', null, { timeout: 90000 }).then(() => true, () => false);
     ok('a link to a room opens in the same window', joins && windows().length == 1, await state(app));
+    if (Date.now() - from > 10000) console.log(`     after ${Math.round((Date.now() - from) / 1000)} s`);
     await sent;
 
     // ---- opened by a file ----
