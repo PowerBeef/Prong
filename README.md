@@ -136,7 +136,7 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 | `site` | The website, with its offline copy, at its real address. Needs `openssl` |
 | `app` | Prong as an installed app: a browser really installs it, starts it without a connection, and opens files and links with it. Also the downloaded page, straight from the disk. Runs in Chrome and Edge on Windows and a Mac too. On Windows, files are also opened through the Explorer, as a double click does. Linux needs `xvfb` |
 
-After a change that is meant to change them, `core/check`, `core/programs`, `core/suites`, `desktop` and `phone` write new values with `--write`. `node test/phones.cjs before.html` compares 593 phone and tablet screens of two builds, for changes that are meant for computers only. Set `CHROME` to use another browser. On a computer without a graphics card, `VK_DRIVER_FILES` can point to a software Vulkan driver, and `test/software-gpu.sh` makes a browser that uses it.
+After a change that is meant to change them, `core/check`, `core/programs`, `core/suites`, `desktop` and `phone` write new values with `--write`. After `core/check`, `desktop` is due as well, because the picture it expects comes from the same minute. `node test/phones.cjs before.html` compares 593 phone and tablet screens of two builds, for changes that are meant for computers only. Set `CHROME` to use another browser. On a computer without a graphics card, `VK_DRIVER_FILES` can point to a software Vulkan driver, and `test/software-gpu.sh` makes a browser that uses it.
 
 The core tests need Node 24 with `--experimental-wasm-jspi` for the way that phones with a recent browser take; `npm test` sees to that.
 
