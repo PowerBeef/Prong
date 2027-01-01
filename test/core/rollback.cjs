@@ -2,7 +2,7 @@
 const fs = require('fs'), path = require('path'); const { N64GPU, startCore } = require('../../core/gpu.js');
 (async () => {
   const [rom, frames = 200, warm = 60] = process.argv.slice(2).map((v, i) => i ? +v : v);
-  const { create, globals } = await import('webgpu'); Object.assign(globalThis, globals); globalThis.dawn = create([]);
+  globalThis.dawn = require('./dawn.cjs');
   const shaders = JSON.parse(fs.readFileSync(__dirname + '/../../core/rdp/out/shaders.json')); if (process.env.STUB) for (const k of ['ubershader', 'tile_binning_combined', 'span_setup', 'tmem_update', 'vi_filter']) shaders[k] = '@compute @workgroup_size(8,8) fn main() {}'; const dir = __dirname + '/../../core/out', data = fs.readFileSync(rom);
   let seed = 12345; const rnd = () => (seed = Math.imul(seed, 1103515245) + 12345 >>> 0) >>> 8;
   const inputs = Array.from({ length: frames + 20 }, (_, i) => i % 7 ? 0 : 0); { let v = 0; for (let i = 0; i < inputs.length; i++) { if (rnd() % 5 == 0) v = (rnd() & 0xff000000 ^ rnd() << 8) >>> 0; inputs[i] = v; } }

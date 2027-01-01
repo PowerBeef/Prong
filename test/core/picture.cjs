@@ -40,9 +40,7 @@ async function field({ core, gpu }, i, anew) {
 const same = (a, b) => (a && b ? a.equals(b) : a === b);
 
 (async () => {
-  const { create, globals } = await import('webgpu');
-  Object.assign(globalThis, globals);
-  globalThis.dawn = create([]);
+  globalThis.dawn = require('./dawn.cjs');
 
   const [quick, thorough] = [await open(), await open()];
   const pictures = [];

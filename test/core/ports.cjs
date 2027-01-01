@@ -1,7 +1,7 @@
 // a moment saved with one number of controllers has to load with any other; old: a state from a build before that was so
 const fs = require('fs'); const { N64GPU, startCore } = require('../../core/gpu.js');
 (async () => {
-  const [rom, frames = 200, oldDir] = process.argv.slice(2), data = fs.readFileSync(rom); const { create, globals } = await import('webgpu'); Object.assign(globalThis, globals); globalThis.dawn = create([]);
+  const [rom, frames = 200, oldDir] = process.argv.slice(2), data = fs.readFileSync(rom); globalThis.dawn = require('./dawn.cjs');
   const shaders = JSON.parse(fs.readFileSync(__dirname + '/../../core/rdp/out/shaders.json')), start = async (dir, ports) => { const gpu = await N64GPU.create(dawn, shaders), core = await startCore(require(dir + '/core.js'), { wasmBinary: fs.readFileSync(dir + '/core.wasm'), print() {}, printErr: s => console.error(s) }, gpu); core.HEAPU8.set(data, core._web_rom(data.length) >>> 0); core._web_load(0, 1); for (let i = 0; i < 4; i++) core._web_port(i, i < ports ? 1 : 0); core._web_recompiler(1); core._web_power(); return core; };
   const save = async (dir, ports) => { const a = await start(dir, ports); for (let i = 0; i < +frames; i++) await a.run(); const n = await a.state_save(), q = a._web_state_data(0) >>> 0; return [a, a.HEAPU8.slice(q, q + n)]; };
   for (const [dir, tag] of [[__dirname + '/../../core/out', 'new'], ...(oldDir ? [[oldDir, 'old']] : [])]) for (const from of [1, 2, 4]) { const [a, state] = await save(dir, from); let ref; for (let i = 0; i < 40; i++) await a.run(); ref = a._web_checksum(0) >>> 0;

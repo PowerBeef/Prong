@@ -5,7 +5,7 @@
 const fs = require('fs'), zlib = require('zlib'), { N64GPU, startCore } = require('../../core/gpu.js');
 (async () => {
   const [rom, ...more] = process.argv.slice(2), state = more.find(a => a.endsWith('.gz')), noJSPI = more.includes('nojspi'), rollback = more.includes('rollback'), every = 40, rounds = 6;
-  const { create, globals } = await import('webgpu'); Object.assign(globalThis, globals); globalThis.dawn = create([]);
+  globalThis.dawn = require('./dawn.cjs');
   const shaders = JSON.parse(fs.readFileSync(__dirname + '/../../core/rdp/out/shaders.json')), dir = __dirname + '/../../core/out', data = fs.readFileSync(rom);
   const start = async () => {
     const gpu = await N64GPU.create(dawn, shaders), core = await startCore(require(dir + '/core.js'), { wasmBinary: fs.readFileSync(dir + '/core.wasm'), print() {}, printErr: s => console.error(s), noJSPI }, gpu);

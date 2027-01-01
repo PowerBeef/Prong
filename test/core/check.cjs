@@ -18,9 +18,7 @@ const Watched = ['blocks', 'bytes', 'stops', 'starts', 'programs', 'lookups', 'p
 const Allowed = 1.05;
 
 async function play(noJSPI) {
-  const { create, globals } = await import('webgpu');
-  Object.assign(globalThis, globals);
-  globalThis.dawn ??= create([]);
+  globalThis.dawn ??= require('./dawn.cjs');
   const { vendor, architecture, description } = (await dawn.requestAdapter())?.info || {};
   if (noJSPI) console.log('    ', ['drawn by', vendor, architecture, description].filter(Boolean).join(' '));
   const shaders = JSON.parse(fs.readFileSync(path.join(root, 'core/rdp/out/shaders.json')));

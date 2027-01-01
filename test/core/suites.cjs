@@ -295,9 +295,7 @@ async function pad() {
 }
 
 (async () => {
-  const { create, globals } = await import('webgpu');
-  Object.assign(globalThis, globals);
-  globalThis.dawn = create([]);
+  globalThis.dawn = require('./dawn.cjs');
   for (const [name, suite] of Object.entries({ nemu, dillon, snapper, pad })) if (!chosen.length || chosen.includes(name)) await suite();
   if (write) fs.writeFileSync(known, JSON.stringify({ ...before, ...now }, null, 2) + '\n');
   process.exit(bad ? 1 : 0);

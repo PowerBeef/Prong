@@ -73,15 +73,7 @@ let bad = 0;
 for (const [group, name, what, want, ...args] of tests) {
   const start = Date.now();
   const flags = name.startsWith('core/') && jspi ? ['--experimental-wasm-jspi'] : [];
-  const once = () => spawnSync(process.execPath, [...flags, path.join(__dirname, name + '.cjs'), ...args], { encoding: 'utf8', timeout: name == 'desktop' ? 2700000 : 900000 });
-  let run = once();
-  // On GitHub's Mac, Node itself has crashed twice in the first seconds of Snapper64, and never when it was repeated. What a
-  // test finds wrong never ends this way. The Mac's own report of the crash is kept with the run, see tests.yml.
-  if (/^SIG(SEGV|BUS)$/.test(run.signal)) {
-    console.log(`     ${what}: Node crashed with ${run.signal}. Once more`);
-    if (process.env.GITHUB_ACTIONS) console.log(`::warning title=${name}::Node crashed with ${run.signal}, and the test was repeated`);
-    run = once();
-  }
+  const run = spawnSync(process.execPath, [...flags, path.join(__dirname, name + '.cjs'), ...args], { encoding: 'utf8', timeout: name == 'desktop' ? 2700000 : 900000 });
   const text = run.stdout + run.stderr + (run.status === 0 ? '' : `\nended with ${run.status ?? run.signal}`);
   const good = run.status === 0 && !/^FAIL|PAGEERROR/m.test(text) && (!want || want.test(text));
   const seconds = ((Date.now() - start) / 1000).toFixed(0);

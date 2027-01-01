@@ -5,11 +5,14 @@
 // It also opens the downloaded page straight from the disk.
 // app.cjs [chrome] [msedge] [lab]    without a name: Chrome and Edge, and on Linux the browser of the other tests
 // The browser's own DevTools protocol does what a hand does in the browser's menu and in the folder with the file.
+// Edge on Windows refuses the part with the file. There, Prong gets the file without the double click, so what Prong does with it
+// is tested and what Edge does isn't. The test also opens the file as Windows does, and only tells what came of it.
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
+const crypto = require('crypto');
+const { execFileSync, spawn } = require('child_process');
 const { pathToFileURL } = require('url');
 const { chromium } = require('playwright');
 const B = require('./broker.cjs');
@@ -42,9 +45,37 @@ async function screen() {
   return x;
 }
 
+// What Windows does for a double click on a file of an installed app. Edge may ask first, so Enter answers it after a while.
+// Two pictures of the screen show what there was to see. Says how far it got.
+async function asWindows(profile, file, arrived) {
+  const shell = command => execFileSync('powershell', ['-NoProfile', '-Command', command], { stdio: 'ignore', timeout: 30000 });
+  const picture = n => {
+    const to = path.join(L.out, `desktop-edge-file-${n}.png`);
+    shell(
+      `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $s = [Windows.Forms.SystemInformation]::VirtualScreen; $b = New-Object Drawing.Bitmap $s.Width,$s.Height; ` +
+        `[Drawing.Graphics]::FromImage($b).CopyFromScreen($s.Left, $s.Top, 0, 0, $b.Size); $b.Save('${to}')`
+    );
+  };
+  const id = [...crypto.createHash('sha256').update(manifestId).digest().subarray(0, 16)].map(b => String.fromCharCode(97 + (b >> 4), 97 + (b & 15))).join('');
+  const edge = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].map(p => path.join(p || '', 'Microsoft/Edge/Application/msedge.exe')).find(fs.existsSync);
+  if (!edge) return 'Edge is somewhere else';
+  spawn(edge, [`--user-data-dir=${profile}`, '--profile-directory=Default', `--app-id=${id}`, file], { stdio: 'ignore', detached: true }).unref();
+  const comes = async ms => {
+    for (let i = 0; i < ms / 500; i++, await wait(500)) if (await arrived()) return true;
+    return false;
+  };
+  if (await comes(10000)) return 'the file arrives';
+  picture(1);
+  shell(`(New-Object -ComObject WScript.Shell).SendKeys('{ENTER}')`);
+  const late = await comes(10000);
+  picture(2);
+  return late ? 'the file arrives after a question, which Enter answered' : 'the file does not arrive by itself. The pictures of the screen show why';
+}
+
 async function test(name) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'prong-app-'));
-  const context = await chromium.launchPersistentContext(path.join(folder, 'profile'), {
+  const profile = path.join(folder, 'profile');
+  const context = await chromium.launchPersistentContext(profile, {
     headless: false,
     viewport: null,
     ...(name != 'lab' ? { channel: name } : process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chromium' }),
@@ -117,12 +148,34 @@ async function test(name) {
     });
     const broken = path.join(folder, 'Broken.z64');
     fs.writeFileSync(broken, 'not a game');
-    const open = (...files) => ask('launchFilesInApp', { files });
+    let clicks = true;
+    const open = async (...files) => {
+      if (clicks)
+        try {
+          return await ask('launchFilesInApp', { files });
+        } catch (error) {
+          if (name != 'msedge' || process.platform != 'win32' || !/Failed to launch/.test(error.message)) throw error;
+          clicks = false;
+          const came = await asWindows(profile, files[0], async () => {
+            for (const p of windows()) if (await p.evaluate(() => games.length > 0).catch(() => false)) return true;
+          }).catch(e => String(e.message || e).slice(0, 200));
+          console.log(`     Edge on Windows refuses a double click from a test. As Windows does it: ${came}`);
+          console.log('     From here on, Prong gets the files without one');
+          for (const p of windows()) if (p != app) await p.close();
+        }
+      if (!windows().length) app = await opened(() => ask('launch'));
+      const list = files.map(f => [path.basename(f), fs.readFileSync(f).toString('base64')]);
+      await app.evaluate(async list => {
+        const files = await Promise.all(list.map(async ([name, data]) => new File([await (await fetch('data:;base64,' + data)).arrayBuffer()], name)));
+        Launch.open(files).catch(oops);
+      }, list);
+    };
     const plays = (p, called) => p.waitForFunction(n => Player.game?.name == n && Player.running && Player.stat?.fps > 0, called, { timeout: 120000 }).then(() => true, () => false);
     const state = p => p.evaluate(() => [Player.game?.name, Player.running, games.map(g => g.name).join(), $('toast').textContent, $('sheet').open && $('sheet').innerText.slice(0, 200)]);
 
     await open(quilt);
-    ok('a double click on a game adds it and plays it', await plays(app, 'Quilt'), await state(app));
+    const how = clicks ? 'a double click on a game' : 'being handed a game';
+    ok(how + ' adds it and plays it', await plays(app, 'Quilt'), await state(app));
     await app.evaluate(() => menu());
     await app.waitForFunction(() => $('sheet').open && !Player.running);
     await open(quilt);
@@ -154,7 +207,8 @@ async function test(name) {
     // ---- opened by a file ----
     await app.close();
     app = await opened(() => open(robin));
-    ok('a double click also opens Prong, and goes on where the game was left', (await plays(app, 'Robin')) && (await app.evaluate(() => Launch.installed())), app && (await state(app)));
+    app = windows().at(-1);
+    ok(how + ' also opens Prong, and goes on where the game was left', (await plays(app, 'Robin')) && (await app.evaluate(() => Launch.installed())), app && (await state(app)));
     await app.close();
 
     // ---- from the disk ----
@@ -170,7 +224,7 @@ async function test(name) {
     ok('  and remembers the game', (await tab.textContent('#play')) == 'Continue', await tab.textContent('#play'));
     ok('no errors on the page', !errors.length, errors);
   } finally {
-    await context.close();
+    await Promise.race([context.close(), wait(30000)]);
     fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
   }
 }

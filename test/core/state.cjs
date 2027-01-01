@@ -2,7 +2,7 @@
 const fs = require('fs'), path = require('path'); const { N64GPU, startCore } = require('../../core/gpu.js');
 (async () => {
   const [rom, at = 90, more = 60] = process.argv.slice(2).map((v, i) => i ? +v : v);
-  const { create, globals } = await import('webgpu'); Object.assign(globalThis, globals); globalThis.dawn = create([]);
+  globalThis.dawn = require('./dawn.cjs');
   const shaders = JSON.parse(fs.readFileSync(__dirname + '/../../core/rdp/out/shaders.json')), dir = __dirname + '/../../core/out', data = fs.readFileSync(rom);
   const start = async () => { const gpu = await N64GPU.create(dawn, shaders); const core = await startCore(require(dir + '/core.js'), { wasmBinary: fs.readFileSync(dir + '/core.wasm'), print() {}, printErr: s => console.error(s) }, gpu);
     core.HEAPU8.set(data, core._web_rom(data.length) >>> 0); core._web_load(0, 1); core._web_recompiler(1); core._web_power(); core.gpu_ = gpu; return core; };
