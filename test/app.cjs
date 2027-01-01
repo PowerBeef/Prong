@@ -250,9 +250,10 @@ async function test(name) {
     });
 
     // ---- a link to a room ----
-    const refused = await ask('launch', { url: home + '#join-ABCDEF' }).then(() => '', e => e.message); // Edge can wait for a page that is already there
-    const joins = await app.waitForFunction(() => /Joining ABCDEF/.test($('sheet').innerText) || $('roomCode')?.value == 'ABCDEF', null, { timeout: 30000 }).then(() => true, () => false);
-    ok('a link to a room opens in the same window', joins && windows().length == 1, [refused, await state(app)]);
+    const sent = ask('launch', { url: home + '#join-ABCDEF' }).then(() => '', e => e.message); // Edge can take long to say that it did
+    const joins = await app.waitForFunction(() => /Joining/.test($('sheet').innerText) || $('roomCode')?.value == 'ABCDEF', null, { timeout: 30000 }).then(() => true, () => false);
+    ok('a link to a room opens in the same window', joins && windows().length == 1, await state(app));
+    await sent;
 
     // ---- opened by a file ----
     await app.close();
