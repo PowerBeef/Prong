@@ -89,9 +89,8 @@ const press = (wanted, seconds) =>
     Write-Output ('not there, only: ' + (($seen | Select-Object -Unique) -join ', '))`,
     seconds + 60
   );
-// The command that Windows runs for a double click on such a file. Other browsers can have one as well, so it has to be
-// the one of this profile.
-function commandFor(ending, folder) {
+// The programs that Windows has for such a file. Chrome registers a command with the profile in it, Edge an app package.
+function programsFor(ending) {
   const look = (key, ...more) => {
     try {
       return execFileSync('reg', ['query', 'HKCU\\Software\\Classes\\' + key, ...more], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
@@ -100,9 +99,34 @@ function commandFor(ending, folder) {
     }
   };
   const programs = [...look(ending + '\\OpenWithProgids').matchAll(/^ {4}(.+?) {4}REG_/gm)].map(m => m[1]);
-  const commands = programs.map(p => look(p + '\\shell\\open\\command', '/ve').match(/REG_(?:EXPAND_)?SZ\s+(.+)/)?.[1].trim());
-  return { command: commands.find(c => c?.includes(path.basename(folder))), commands, programs };
+  return programs.map(program => ({ program, command: look(program + '\\shell\\open\\command', '/ve').match(/REG_(?:EXPAND_)?SZ\s+(.+)/)?.[1].trim() }));
 }
+// What the desktop does for a double click: Windows opens the file with that program. Says nothing if Windows is content.
+const doubleClick = (file, program) =>
+  powershell(`
+    Add-Type -TypeDefinition '
+      using System;
+      using System.Runtime.InteropServices;
+      public static class Desktop {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct Info {
+          public int size; public uint mask; public IntPtr window; public string verb; public string file; public string more; public string folder; public int show;
+          public IntPtr instance; public IntPtr list; public string program; public IntPtr key; public uint hotKey; public IntPtr icon; public IntPtr process;
+        }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool ShellExecuteEx(ref Info info);
+        public static int Open(string file, string program) {
+          Info info = new Info();
+          info.size = Marshal.SizeOf(typeof(Info));
+          info.mask = 0x1 | 0x100 | 0x400; // with this program, finished on return, no message boxes
+          info.file = file;
+          info.program = program;
+          info.show = 1;
+          return ShellExecuteEx(ref info) ? 0 : Marshal.GetLastWin32Error();
+        }
+      }'
+    $code = [Desktop]::Open('${file}', '${program}')
+    if ($code) { Write-Output "Windows says $code" }`);
 
 async function test(name) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'prong-app-'));
@@ -117,6 +141,17 @@ async function test(name) {
   const hear = p => p.on('pageerror', e => errors.push(String(e.stack || e).slice(0, 400)));
   context.pages().forEach(hear);
   context.on('page', hear);
+  await context.addInitScript(() => {
+    window.launches = [];
+    const consume = window.LaunchQueue?.prototype.setConsumer;
+    if (consume)
+      LaunchQueue.prototype.setConsumer = function (f) {
+        return consume.call(this, launch => {
+          launches.push([launch.targetURL, launch.files?.length]);
+          return f(launch);
+        });
+      };
+  });
   console.log(`\n${name} ${context.browser()?.version()}`);
   try {
     // ---- in the browser ----
@@ -188,22 +223,20 @@ async function test(name) {
     });
     const broken = path.join(folder, 'Broken.z64');
     fs.writeFileSync(broken, 'not a game');
-    let opens = 0;
-    let asks = 20; // so many seconds the browser's question gets to appear
+    let program;
+    const launches = async () => (await Promise.all(windows().map(p => p.evaluate(() => window.launches || []).catch(() => [])))).flat();
     const open = async at => {
       if (!windowsToo) return ask('launchFilesInApp', { files: [at] });
-      const first = !opens++;
-      const { command, ...others } = commandFor(path.extname(at), folder);
-      if (first) ok('Windows has a command for a double click on a game', command?.includes('%1'), others);
-      if (!command) throw new Error('no command for ' + at);
-      spawn('cmd', ['/d', '/s', '/c', `"${command.replace('%1', at)}"`], { stdio: 'ignore', detached: true, windowsVerbatimArguments: true }).unref();
-      if (first) {
-        await wait(5000);
-        await picture(name + '-file');
+      if (!program) {
+        const known = programsFor('.z64');
+        program = known.find(p => (name == 'msedge' ? p.program.startsWith('AppX') : p.command?.includes(path.basename(folder))))?.program;
+        ok('Windows knows Prong for a double click on a game', program, known);
       }
-      const answer = await press('^(Open|Allow)$', asks);
-      if (first) console.log('     The browser asks about the file:', answer);
-      if (!answer.startsWith('pressed')) asks = 3;
+      const before = (await launches()).length;
+      const said = [await doubleClick(at, program)];
+      // The browser may ask whether the app may open files.
+      for (let i = 0; i < 12 && (await launches()).length <= before; i++) said.push(await press('^(Open|Allow)$', 1));
+      console.log('     ', path.basename(at), JSON.stringify(said).slice(0, 700), JSON.stringify((await launches()).slice(before)));
     };
     const plays = (p, called) => p.waitForFunction(n => Player.game?.name == n && Player.running && Player.stat?.fps > 0, called, { timeout: 120000 }).then(() => true, () => false);
     const state = p => p.evaluate(() => [Player.game?.name, Player.running, games.map(g => g.name).join(), $('toast').textContent, $('sheet').open && $('sheet').innerText.slice(0, 200)]);

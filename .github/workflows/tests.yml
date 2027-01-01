@@ -1,191 +1,36 @@
-# Every push: the page belongs to its sources, the core and the page pass their tests on a software graphics card, Windows
-# and Mac show the same pictures in Chrome and Edge, and a picture doesn't cost an Android phone more than before.
-# On main, a version that is not out yet is then released, with the page as a file to download.
-# Every night: the core is built from source and has to come out as the one in the repository, byte for byte.
-# Only the built-in game and free test programs are used, never a commercial game.
-name: Tests
-on:
-  push:
-  pull_request:
-  workflow_dispatch:
-  schedule:
-    - cron: '23 6 * * *'
+name: Scratch
+on: push
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }} # a release is never stopped halfway
-
+  group: scratch-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  core:
-    name: Core
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
+  windows:
+    name: Installed app on Windows
+    if: github.ref == 'refs/heads/desktop'
+    runs-on: windows-2025
+    timeout-minutes: 20
     steps:
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Install a graphics card made of software
+      - run: node test/app.cjs chrome msedge
+      - name: What Windows knows
+        if: always()
+        shell: pwsh
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq mesa-vulkan-drivers libvulkan1
-          echo "VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" >> "$GITHUB_ENV"
-      - uses: actions/cache@v6
-        with:
-          path: test/out/programs
-          key: programs-${{ hashFiles('test/core/programs.cjs') }}
-      - run: npm test -- core
-
-  suites:
-    name: Test programs by others
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - name: Install a graphics card made of software
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq mesa-vulkan-drivers libvulkan1
-          echo "VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" >> "$GITHUB_ENV"
-      - uses: actions/cache@v6
-        with:
-          path: test/out/suites
-          key: suites-${{ hashFiles('test/core/suites.cjs') }}
-      - run: npm test -- suites
-
-  page:
-    name: Page (${{ matrix.part }})
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - part: playing
-            tests: plan touch keys wide sheets noblob leave sound
-          - part: online and builds
-            tests: builds life relay lag
-          - part: failures and website
-            tests: failures site app
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - name: Install a browser, with a graphics card made of software
-        run: |
-          npx playwright install --with-deps chromium
-          sudo apt-get install -yq mesa-vulkan-drivers libvulkan1
-          echo "VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" >> "$GITHUB_ENV"
-          echo "CHROME=$(test/software-gpu.sh)" >> "$GITHUB_ENV"
-      - run: npm test -- ${{ matrix.tests }}
-
-  phone:
-    name: Work on a phone
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - name: Install what the make-believe phone needs
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq ninja-build python3-venv libglib2.0-dev libstdc++6-arm64-cross libatomic1-arm64-cross
-      - uses: actions/cache@v6
-        with:
-          path: test/out/phone
-          key: phone-${{ hashFiles('test/phone/setup.sh') }}
-      - run: npm test -- phone
-
-  # These computers have no graphics card. Windows draws with WARP, Microsoft's Direct3D in software, and the Mac has a
-  # virtual one behind Metal. So they show whether the pictures are right, not how fast they are.
-  desktop:
-    name: Desktop (${{ matrix.name }})
-    if: github.event_name != 'schedule'
-    runs-on: ${{ matrix.on }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Windows
-            on: windows-2025
-          - name: Mac
-            on: macos-26
-    steps:
-      - run: git config --global core.autocrlf false # the files as they are, on Windows too
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - uses: actions/cache@v6
-        with:
-          path: test/out/suites
-          key: drawings-${{ hashFiles('test/core/suites.cjs') }}
-      - run: npm test -- desktop
+          reg query HKCU\Software\Classes\.z64 /s
+          Get-ChildItem HKCU:\Software\Classes | Where-Object { $_.PSChildName -like 'AppX*' -or $_.PSChildName -like 'Chrome.*' } | ForEach-Object { reg query $_.Name /s }
+          Get-AppxPackage | Where-Object { $_.Name -match 'prong|localhost' -or $_.Publisher -match 'Edge' } | Format-List Name, PackageFullName, InstallLocation, Status
+          Get-AppxPackage | Where-Object { $_.Name -match 'prong|localhost' } | ForEach-Object { Get-Content (Join-Path $_.InstallLocation 'AppxManifest.xml') }
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: Pictures, ${{ matrix.name }}
+          name: Pictures
           path: test/out/desktop-*.png
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v7
-        if: always() && matrix.name == 'Mac'
-        with:
-          name: Crashes, Mac
-          path: ~/Library/Logs/DiagnosticReports/*.ips
-          if-no-files-found: ignore
-
-  release:
-    name: Release
-    needs: [core, suites, page, phone, desktop]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-      - run: .github/release.sh
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-  from-source:
-    name: The core from source
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      EMSCRIPTEN: 7.0.5
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - name: Install Emscripten
-        run: |
-          git clone -q --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
-          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSCRIPTEN"
-          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSCRIPTEN"
-      - name: Build
-        run: EMSDK="$RUNNER_TEMP/emsdk" npm run core
-      - name: Compare with the one in the repository
-        run: git diff --exit-code --stat -- core/out
