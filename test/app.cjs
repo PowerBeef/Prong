@@ -276,7 +276,7 @@ async function test(name) {
     fs.copyFileSync(L.light(), disk);
     await tab.goto(pathToFileURL(disk).href);
     await tab.click('#play');
-    ok('the downloaded page works straight from the disk', await plays(tab, 'Bumper Stars'), await state(tab));
+    ok('the downloaded page works straight from the disk', await plays(tab, 'Swirlwind'), await state(tab));
     await tab.evaluate(() => leave());
     await tab.reload();
     await tab.waitForSelector('#play');

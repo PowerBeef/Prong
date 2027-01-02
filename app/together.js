@@ -538,9 +538,9 @@ function meetAt(code) {
 
 // ---- begin ----
 const Demo = {
-  id: 'demo',
-  name: 'Bumper Stars',
-  title: 'BUMPER STARS',
+  id: 'swirlwind',
+  name: 'Swirlwind',
+  title: 'SWIRLWIND',
   size: 0,
   played: 0,
   label: document.getElementById('demo-label').textContent.trim(),
@@ -559,6 +559,10 @@ const Demo = {
     meetAt(code).catch(oops);
   }
   Launch.listen();
+  const old = { id: 'demo' }; // the game that came with Prong before. What it has kept is of no use to anybody
+  Promise.all([momentOf(old), Store.get('kv', codeOf(old))])
+    .then(left => left.some(Boolean) && forgetGame(old))
+    .catch(() => {});
   if (Store.memory) toast("This window doesn't keep anything. Games and saves are gone once it closes.");
   navigator.serviceWorker?.addEventListener('message', e => {
     if (e.data == 'newer') {

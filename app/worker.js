@@ -149,7 +149,7 @@ function emulatorMain(scope) {
   }
 
   function housekeeping(now) {
-    const r = core._web_rumble();
+    const r = net ? (core._web_rumble() >> net.me) & 1 : core._web_rumble(); // online, the controller here plays for one seat
     if (r != rumble) {
       rumble = r;
       post({ t: 'rumble', bits: r });
@@ -359,6 +359,7 @@ function emulatorMain(scope) {
       this.ask = Array(players).fill(delay);
       this.asked = Array(players).fill(delay);
       this.beat = 0;
+      this.mail = !!core._web_mail(0); // the game that comes with Prong draws everybody's own picture, and says itself what has to agree
       core._web_rollback(1);
     }
     others() {
@@ -439,9 +440,11 @@ function emulatorMain(scope) {
           : this.inputs[p][this.confirmed[p] % Window];
     }
 
-    async simulate(f, fresh) {
+    async simulate(f, fresh, again = 0) {
+      // again: how many fields follow until something is seen
       if (fresh) await core.snapshot(f);
-      if (f % 60 == 0) this.sums.set(f, core._web_checksum(0) >>> 0);
+      if (f % 60 == 0) this.sums.set(f, this.mail ? core.HEAPU32[((core._web_rdram() >>> 0) + 0x300) >>> 2] : core._web_checksum(0) >>> 0);
+      if (this.mail) core._web_mail(0x8000 | (this.me << 8) | again);
       const words = core._web_pads() >>> 2;
       for (let p = 0; p < 4; p++) {
         const v = p < this.players ? this.inputFor(p, f) : 0;
@@ -502,7 +505,7 @@ function emulatorMain(scope) {
           if (!(await core.restore(from))) return this.outOfStep('log');
           core._web_show(0);
           for (let f = from; f < this.frame; f++) {
-            await this.simulate(f, f > from);
+            await this.simulate(f, f > from, this.frame - f);
             core._web_audio_count();
           }
           core._web_show(1);
@@ -601,7 +604,8 @@ function emulatorMain(scope) {
 
   const calls = {
     async init(m) {
-      gpu = await N64GPU.create(scope.navigator?.gpu, m.shaders);
+      const shaders = JSON.parse(new TextDecoder().decode(unpackTight(m.shaders)));
+      gpu = await N64GPU.create(scope.navigator?.gpu, shaders);
       gpu.onlost = why => {
         console.warn('graphics lost', why);
         lock(heal).catch(error => {
@@ -615,7 +619,11 @@ function emulatorMain(scope) {
         await gpu.initPresent(scope.navigator.gpu.getPreferredCanvasFormat());
       }
       audioPort = m.audioPort || null;
-      core = await startCore(N64Core, { wasmBinary: m.wasm, print() {}, printErr: s => console.warn(s), noJSPI: m.noJSPI }, gpu);
+      core = await startCore(
+        N64Core,
+        { wasmBinary: unpackTight(m.wasm), print() {}, printErr: s => console.warn(s), noJSPI: m.noJSPI },
+        gpu
+      );
       const info = gpu.adapter.info || {},
         can = ['shader-f16', 'subgroups', 'timestamp-query'].filter(f => gpu.adapter.features?.has(f));
       if (info.isFallbackAdapter) can.unshift('drawn by the processor, without a graphics chip');
@@ -769,6 +777,7 @@ function emulatorMain(scope) {
     },
     netStop() {
       net = null;
+      core._web_mail(0);
       core._web_rollback(0);
     },
     netDelay(m) {
@@ -790,7 +799,7 @@ function emulatorMain(scope) {
     // turn in lock(), so that nothing else has to wait for the end of it.
     async check(m) {
       checking = true;
-      await lock(() => calls.load({ rom: m.rom, ports: [1, 1, 1, 1], clock: 0 }));
+      await lock(() => calls.load({ rom: m.rom, ports: Check.ports, clock: 0 }));
       const sums = [],
         times = new Float32Array(Check.fields),
         first = totals(),

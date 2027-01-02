@@ -1,4 +1,4 @@
-// What a picture costs an Android phone: the ARM instructions for a field of Bumper Stars, counted on a make-believe
+// What a picture costs an Android phone: the ARM instructions for a field of Swirlwind, counted on a make-believe
 // phone (test/phone/setup.sh). Chrome on Android checks addresses in software, which no PC does, so the engine is told
 // to do the same. The count hardly depends on the machine. It may not grow by more than 3% over test/phone/count.json.
 // phone.cjs            compares
@@ -10,7 +10,7 @@ const path = require('path');
 const here = path.join(__dirname, 'phone');
 const phone = path.join(__dirname, 'out/phone');
 const known = path.join(here, 'count.json');
-const First = 600;
+const First = 1000; // in the middle of a race
 const Count = 300;
 const Allowed = 1.03;
 

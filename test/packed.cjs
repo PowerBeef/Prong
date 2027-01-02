@@ -1,16 +1,16 @@
 // Packs the page again and compares it with the one in the repository: dist/, docs/ and app/build.json have to belong to
-// the sources next to them. Compressed parts are compared by what is in them, since every zlib packs a little differently.
+// the sources next to them. Compressed parts are compared by what is in them, since every packer makes them a little differently.
 // The version also needs its part in CHANGELOG.md, for the release that GitHub makes of it.
 const fs = require('fs');
 const path = require('path');
-const zlib = require('zlib');
+const { unpackTight } = require('../app/unpack.js');
 const { execFileSync } = require('child_process');
 
 const root = path.join(__dirname, '..');
 const files = ['app/build.json', 'dist/prong.html', 'docs/index.html', 'docs/sw.js', 'docs/manifest.webmanifest'];
 const read = () => files.map(f => fs.readFileSync(path.join(root, f), 'utf8'));
 const unzipped = text =>
-  text.replace(/(id="(?:core-wasm|shaders|engine|demo-rom)">)([^<]+)/g, (_, tag, data) => tag + zlib.gunzipSync(Buffer.from(data, 'base64')).toString('latin1'));
+  text.replace(/(id="(?:core-wasm|shaders|engine|demo-rom)">)([^<]+)/g, (_, tag, data) => tag + Buffer.from(unpackTight(new Uint8Array(Buffer.from(data, 'base64')))).toString('latin1'));
 
 const before = read();
 let after;

@@ -20,7 +20,13 @@ Prong runs the [ares](https://ares-emu.net) N64 core as WebAssembly and draws wi
 - **Save states, in-game saves and backups**, kept on the device. The last moment of every game is kept by itself, and so is the one from the time before.
 - **Ways out when something breaks.** A lost graphics device is replaced while the game waits. After a crash or a hang, the game goes on from its last kept moment.
 
-One small original game, Bumper Stars, is built in, so there is something to play right away.
+## The game that comes with it
+
+![Swirlwind](docs/swirlwind.webp)
+
+**Swirlwind** is an original Nintendo 64 game, made for Prong: glass marbles racing through the sky, over eight tracks in eight worlds. Play for a trophy, one race at a time, against the clock, or push each other off the edge, with one to four players and the computer. Online, everybody gets the whole screen.
+
+Its pictures, tracks, instruments and music are all calculated when it starts, so the whole game takes about 100 KB of the page. Its source is in [`game/`](game), next to its cartridge file, [`swirlwind.z64`](game/swirlwind.z64).
 
 ## Use it
 
@@ -84,7 +90,7 @@ The compiled core is in the repository, so that is enough for work on the app. `
 EMSDK=/path/to/emsdk npm run core
 ```
 
-The first run fetches ares at the commit in `core/ares.commit` and applies `core/ares.patch`. After changing a shader in `core/rdp/shaders`, run `core/rdp/build.py` (needs `glslang` and `naga`). The demo game builds with `demo/build.sh` (needs `clang`, `lld` and `llvm-objcopy` with MIPS support).
+The first run fetches ares at the commit in `core/ares.commit` and applies `core/ares.patch`. After changing a shader in `core/rdp/shaders`, run `core/rdp/build.py` (needs `glslang` and `naga`). The two games build with `game/build.sh swirlwind.z64` and `demo/build.sh` (they need `clang`, `lld` and `llvm-objcopy` with MIPS support).
 
 ## Where things are
 
@@ -92,7 +98,8 @@ The first run fetches ares at the commit in `core/ares.commit` and applies `core
 |---|---|
 | `app/` | The page: library, player, touch controls, controllers, online play, sound |
 | `core/` | What turns ares into a web core: glue, translation to WebAssembly, WebGPU renderer, rollback |
-| `demo/` | Bumper Stars, the built-in game, with its source |
+| `game/` | Swirlwind, the built-in game, with its source |
+| `demo/` | Bumper Stars, a smaller game that some tests use |
 | `test/` | Tests, in a browser and on the core alone |
 | `dist/` | The finished page |
 | `docs/` | The same page as a website, for GitHub Pages |
@@ -120,6 +127,7 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 | `pace` | The right number of the console's fields at every refresh of the display, and making up for delays |
 | `core/programs` | 170 processor programs by PeterLemon, by the PASS and FAIL on their screens. `programs.json` lists what doesn't pass yet |
 | `core/order` | The graphics chip is never done before the RSP task that sent it its work, over 24,000 small tasks |
+| `core/seats` | The built-in game online: two players get two different pictures of one and the same race |
 | `core/suites` | [nemu64-test](https://github.com/thelemmy/nemu64-test), [Snapper64](https://github.com/HailToDodongo/snapper64), [Dillon's n64-tests](https://github.com/Dillonb/n64-tests) and [n64_controller_test](https://github.com/Ryzee119/n64_controller_test). They are fetched or built the first time. `suites.json` lists what doesn't pass yet |
 | `core/translate` | Interpreted and translated code do the same: 20,000 random pieces of code, 10,000 random programs for the RSP, and a game played seven ways |
 | `core/safari` | The core in Safari's engine, with a fault in it that Prong has to notice |
@@ -131,7 +139,7 @@ GitHub runs all of them with every push. Every night it also builds the core fro
 | `builds` | Names of builds, the report, rooms with two versions |
 | `code` | Translated code and the list of drawing programs, kept from one session to the next; code of another build or damaged code |
 | `lag`, `life`, `relay` | Online play, also over a bad connection |
-| `phone` | What a picture costs an Android phone: the ARM instructions of Bumper Stars, counted on a make-believe phone that `test/phone/setup.sh` makes the first time. It fails when they grow by more than 3 % |
+| `phone` | What a picture costs an Android phone: the ARM instructions of Swirlwind, counted on a make-believe phone that `test/phone/setup.sh` makes the first time. It fails when they grow by more than 3 % |
 | `desktop` | On Windows and a Mac: `core/check`, `core/picture`, `core/lost` and Snapper64 through Direct3D and Metal, and the finished page in the Chrome and Edge that are installed there. Every picture has to be the same as on Linux, dot by dot. Safari draws nothing on GitHub's Mac, so only its scripts are tested |
 | `site` | The website, with its offline copy, at its real address. Needs `openssl` |
 | `app` | Prong as an installed app: a browser really installs it, starts it without a connection, and opens files and links with it. Also the downloaded page, straight from the disk. Runs in Chrome and Edge on Windows and a Mac too. On Windows, files are also opened through the Explorer, as a double click does. Linux needs `xvfb` |

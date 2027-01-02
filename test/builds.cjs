@@ -86,8 +86,8 @@ const ok = (what, good, seen = '') => {
   await p.runs();
   await p.evaluate(() => leave());
   const kept = await p.evaluate(async () => {
-    const s = await Store.get('states', 'demo:auto');
-    await Store.put('states', 'demo:auto', { ...s, states: 'deadbeef' });
+    const s = await Store.get('states', 'swirlwind:auto');
+    await Store.put('states', 'swirlwind:auto', { ...s, states: 'deadbeef' });
     await showLibrary();
     window.loads = [];
     const call = Engine.call;
@@ -104,7 +104,7 @@ const ok = (what, good, seen = '') => {
   await p.evaluate(() => (Player.stat = null));
   await p.tap('[data-do=play]');
   await p.runs();
-  const after = await p.evaluate(async () => [String(loads), $('toast').textContent, !!(await Store.get('states', 'demo:old'))]);
+  const after = await p.evaluate(async () => [String(loads), $('toast').textContent, !!(await Store.get('states', 'swirlwind:old'))]);
   ok('  the game starts without trying it, says so and puts it aside', after[0] == 'false' && /another version/.test(after[1]) && after[2], after.join());
   await p.context().close();
 
@@ -132,7 +132,7 @@ const ok = (what, good, seen = '') => {
   ok('the host sees why Bob is not ready, and cannot start', /Bob has an older version/.test(lobby) && (await host.isDisabled('[data-do=go]')), lobby);
   const forced = await host.evaluate(() => Net.start(Net.game).then(() => 'started', e => e.message));
   ok('  not even by force', /Nobody else is ready/.test(forced), forced);
-  await host.evaluate(() => Net.room.broadcast({ k: 'start', game: 'demo', order: [Net.room.id, Net.room.live()[0].id], engine: Build.engine }));
+  await host.evaluate(() => Net.room.broadcast({ k: 'start', game: 'swirlwind', order: [Net.room.id, Net.room.live()[0].id], engine: Build.engine }));
   await guest.waitForTimeout(500);
   const refused = await guest.evaluate(() => [Net.playing, $('toast').textContent]);
   ok('  and a start that arrives anyway is refused', !refused[0] && /another version of Prong/.test(refused[1]), refused.join());

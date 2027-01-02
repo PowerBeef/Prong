@@ -11,8 +11,9 @@ demo/*.bin
 demo/unbounded.ttf
 __pycache__/
 .DS_Store
-# Cartridge files never belong in here. The one exception is the project's own demo game.
+# Cartridge files never belong in here. The exceptions are the project's own two games.
 *.z64
 *.n64
 *.v64
 !demo/bumper.z64
+!game/swirlwind.z64

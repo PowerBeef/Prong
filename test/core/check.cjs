@@ -1,4 +1,4 @@
-// The one-minute check without a browser: Bumper Stars, played by the fixed hand of app/hand.js.
+// The one-minute check without a browser: Swirlwind, played by the fixed hand of app/hand.js.
 // 1. The console's memory has to match app/check.json at every stop. The page compares phones with the same numbers.
 // 2. What the screen shows at the same stops has to be the same, dot by dot, on every graphics card and system. The numbers
 //    are in test/core/screens.json.
@@ -25,12 +25,12 @@ async function play(noJSPI) {
   const gpu = await N64GPU.create(dawn, shaders);
   const wasmBinary = fs.readFileSync(path.join(root, 'core/out/core.wasm'));
   const core = await startCore(require('../../core/out/core.js'), { wasmBinary, print() {}, printErr: s => console.error(s), noJSPI }, gpu);
-  const rom = fs.readFileSync(path.join(root, 'demo/bumper.z64'));
+  const rom = fs.readFileSync(path.join(root, 'game/swirlwind.z64'));
   core.HEAPU8.set(rom, core._web_rom(rom.length) >>> 0);
   if (core._web_load(0, 1)) throw new Error('The built-in game does not load.');
   core._web_rollback(0);
   core._web_clock(0);
-  for (let p = 0; p < 4; p++) core._web_port(p, 1);
+  for (let p = 0; p < 4; p++) core._web_port(p, Check.ports[p]);
   core._web_recompiler(1);
   core._web_power();
   const sums = [];

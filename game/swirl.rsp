@@ -1,0 +1,946 @@
+# The game's 3D program for the signal processor: reads a list of commands from main memory, moves vertices onto the
+# screen and turns triangles into commands for the graphics chip. Written for this game; how a triangle is set up
+# follows libdragon's rsp_rdpq.inc, which is in the public domain.
+#
+# Commands, 8 bytes each:
+#   00------ --------  end of the list
+#   01----nn           n commands for the graphics chip follow
+#   02lllddd aaaaaaaa  loads l + 1 bytes from main memory to data memory d. With its top bit set the address counts from Base
+#   03--nndd aaaaaaaa  loads n vertices (an even number) to places from d on
+#   04----nn aaaaaaaa  draws n triangles, three bytes each in main memory: number of the vertex times 3
+#   05aabbcc --ddeeff  draws two triangles
+#   06--dddd vvvvvvvv  sets one word of data memory
+#   07------ aaaaaaaa  goes on with another list, which ends with
+#   08------ --------  and comes back
+# and for the sound, 32 bytes each, in blocks of 136 moments (see sound.h). They use the memory of the corners.
+#   09---lll aaaaaaaa pppppppp ssssssss LLLL RRRR llll rrrr EEEE  adds a voice: loads l + 1 bytes of its samples, starts at the
+#                      place p and goes on by s, both in 65536ths. Loudness left and right, how much they change every 8
+#                      moments, and how much goes into the echo
+#   0a------ --------  makes everything silent
+#   0b------ aaaaaaaa eeeeeeee FFFF WWWW  writes the block to a, with the echo in e, how long that lasts and how loud it is
+#   0c------ --------  end of a list for the sound, which begins at the label Hear
+#
+# A vertex in main memory: x y z -, s t, r g b a (16 bytes). In data memory: x y z code, rgba, s t, w, 1/w (24 bytes).
+
+.data
+Task: .word 0, 0                        # where the list is, and where the graphics chip gets its commands
+Triangle: .word 0                       # 8 (and 4 shaded, 2 textured, 1 with depth), in the top byte
+Cull: .word 0                           # 0 drops the back, 1 the front, 2 draws both
+Fog: .word 0                            # all bits set: the distance goes into the alpha of every vertex
+Full: .word 0                           # no more triangles once the commands have come this far
+Jump: .half finish, rdp, load, vertices, triangles, pair, set, call, back, voice, silence, speak, hush
+Back: .word 0                           # where the list goes on that called another one
+Base: .word 0                           # addresses for loading with the top bit set count from here
+.align 16
+K: .half 0, 1, 2, 4, 0xffff, 0, 0x4000, 0x8000   # e5: see Norm
+Two: .half 2, 2, 2, 2, 2, 2, 2, 2
+Shade: .half 0x200, 0x200, 0x200, 0x200
+Norm: .half 0, 0, 0, 0                  # brings the distances into a range that suits the reciprocal
+View:                                   # scale, middle, and three limits, each twice x y z w
+.space 80
+Offset: .half 0, 0, 0, 0, 0, 0, 0, 0    # added to s and t
+Matrix: .space 64                       # four columns, whole parts first
+Nowhere: .space 40                      # for what is not wanted
+Commands: .space 256
+Indices: .space 128
+Vertices: .space 1536                   # 64
+Out0: .space 880
+Out1: .space 880
+
+Limit = 704
+zeros := $v00
+k := $v31
+junk := $v29
+
+.text
+  lw s1, Task(zero)
+  lw s5, Task + 4(zero)
+  vxor zeros, zeros, zeros
+  lqv k, K(zero)
+  mtc0 s5, dp_start
+  move k0, s5
+  li s4, Out0
+  li s3, Out0
+fetch:
+  li a0, Commands
+  move a1, s1
+  addi s1, s1, 256
+  li a2, 255
+  jal dma
+  li s0, Commands
+next:
+  li t0, Commands + 256
+  beq s0, t0, fetch
+  lw t8, 0(s0)
+  lw t9, 4(s0)
+  srl t0, t8, 23
+  andi t0, t0, 0xfe
+  lhu t1, Jump(t0)
+  jr t1
+  addi s0, s0, 8
+
+dma:                                    # a2 + 1 bytes from a1 in main memory to a0
+  mfc0 at, dma_full
+  bnez at, dma
+  mtc0 a0, dma_spaddr
+  mtc0 a1, dma_ramaddr
+  mtc0 a2, dma_read
+wait:
+  mfc0 at, dma_busy
+  bnez at, wait
+  nop
+  jr ra
+  nop
+
+flush:                                  # what has been made so far goes to main memory
+  sub a2, s3, s4
+  blez a2, flushed
+  nop
+flushing:
+  mfc0 at, dma_busy
+  bnez at, flushing
+  nop
+  mtc0 k0, dp_end                       # everything before this has arrived
+  mtc0 s4, dma_spaddr
+  mtc0 s5, dma_ramaddr
+  addi at, a2, -1
+  mtc0 at, dma_write
+  add s5, s5, a2
+  move k0, s5
+  li at, Out0 ^ Out1
+  xor s4, s4, at
+  move s3, s4
+flushed:
+  jr ra
+  nop
+
+finish:
+  jal flush
+  nop
+  jal wait
+  nop
+  mtc0 k0, dp_end
+  sw k0, Task + 4(zero)                 # the next list goes on from here
+  break
+  nop
+
+call:
+  addi t0, s0, -(Commands + 256)
+  add t0, s1, t0
+  sw t0, Back(zero)
+  j fetch
+  move s1, t9
+back:
+  lw s1, Back(zero)
+  j fetch
+  nop
+
+set:
+  andi t8, t8, 0xfff
+  j next
+  sw t9, 0(t8)
+
+load:
+  andi a0, t8, 0xfff
+  srl a2, t8, 12
+  bgez t9, load_here
+  andi a2, a2, 0xfff
+  lw t0, Base(zero)
+  add t9, t9, t0
+load_here:
+  jal dma
+  move a1, t9
+  j next
+  nop
+
+rdp:
+  andi t7, t8, 0xff
+rdp_next:
+  li t0, Commands + 256
+  bne s0, t0, rdp_have
+  nop
+  li a0, Commands
+  move a1, s1
+  addi s1, s1, 256
+  li a2, 255
+  jal dma
+  li s0, Commands
+rdp_have:
+  ldv $v01.e0, 0(s0)
+  addi s0, s0, 8
+  sdv $v01.e0, 0(s3)
+  addi s3, s3, 8
+  sub t0, s3, s4
+  slti t0, t0, Limit
+  bnez t0, rdp_room
+  addi t7, t7, -1
+  jal flush
+  nop
+rdp_room:
+  bgtz t7, rdp_next
+  nop
+  j next
+  nop
+
+# ---- vertices ----
+m0i := $v01
+m1i := $v02
+m2i := $v03
+m3i := $v04
+m0f := $v05
+m1f := $v06
+m2f := $v07
+m3f := $v08
+place := $v09
+look := $v10
+ci := $v11
+cf := $v12
+ni := $v13
+nf := $v14
+ri := $v15
+rf := $v16
+ti := $v17
+tf := $v18
+di := $v19
+df := $v20
+si := $v21
+scale := $v22
+middle := $v23
+low := $v24
+high := $v25
+far := $v26
+old := $v27
+older := $v28
+offset := $v30
+
+vertices:
+  srl v1, t8, 8
+  andi v1, v1, 0xff                     # how many
+  andi t0, t8, 0xff
+  sll t1, t0, 4
+  sll t0, t0, 3
+  add s2, t0, t1
+  addi s2, s2, Vertices                 # where they go. They are loaded to the end of that place and grow towards it
+  sll a2, v1, 3
+  add a0, s2, a2
+  move s6, a0
+  sll a2, a2, 1
+  addi a2, a2, -1
+  jal dma
+  move a1, t9
+  li t0, Matrix
+  ldv m0i.e0, 0(t0)
+  ldv m0i.e4, 0(t0)
+  ldv m1i.e0, 8(t0)
+  ldv m1i.e4, 8(t0)
+  ldv m2i.e0, 16(t0)
+  ldv m2i.e4, 16(t0)
+  ldv m3i.e0, 24(t0)
+  ldv m3i.e4, 24(t0)
+  ldv m0f.e0, 32(t0)
+  ldv m0f.e4, 32(t0)
+  ldv m1f.e0, 40(t0)
+  ldv m1f.e4, 40(t0)
+  ldv m2f.e0, 48(t0)
+  ldv m2f.e4, 48(t0)
+  ldv m3f.e0, 56(t0)
+  ldv m3f.e4, 56(t0)
+  li t0, View
+  lqv scale, 0(t0)
+  lqv middle, 16(t0)
+  lqv low, 32(t0)
+  lqv high, 48(t0)
+  lqv far, 64(t0)
+  lqv offset, 80(t0)
+  lsv k.e5, Norm(zero)
+  lw s7, Fog(zero)                      # all bits set or none
+  li t0, Nowhere
+  nor k1, s7, zero
+  and k1, k1, t0
+  move t6, t0                           # the codes of the pair before go here. There is none yet
+vertices_next:
+  ldv place.e0, 0(s6)
+  ldv place.e4, 16(s6)
+  ldv look.e0, 8(s6)
+  ldv look.e4, 24(s6)
+  lw t8, 12(s6)
+  lw t9, 28(s6)
+  vmudn cf, m0f, place.h0
+  vmadh ci, m0i, place.h0
+  vmadn cf, m1f, place.h1
+  vmadh ci, m1i, place.h1
+  vmadn cf, m2f, place.h2
+  vmadh ci, m2i, place.h2
+  vmadn cf, m3f, k.e1
+  vmadh ci, m3i, k.e1
+  vmudl nf, cf, k.e5
+  vmadm ni, ci, k.e5
+  vmadn nf, zeros, zeros
+  vrcph ri.e0, ni.e3                    # 1 / w
+  vrcpl rf.e3, nf.e3
+  vrcph ri.e3, ni.e7
+  vrcpl rf.e7, nf.e7
+  vrcph ri.e7, zeros.e0
+  vaddc rf, rf, rf
+  vadd ri, ri, ri
+  vmudl tf, rf, nf                      # made exact: r * (2 - r * w)
+  vmadm tf, ri, nf
+  vmadn tf, rf, ni
+  vmadh ti, ri, ni
+  vsubc tf, zeros, tf
+  vsub ti, zeros, ti
+  vadd ti, ti, k.e2
+  vmudl junk, tf, rf
+  vmadm junk, ti, rf
+  vmadn rf, tf, ri
+  vmadh ri, ti, ri
+  vmudl junk, nf, rf.h3
+  vmadm junk, ni, rf.h3
+  vmadn df, nf, ri.h3
+  vmadh di, ni, ri.h3
+  vmov di.e3, ni.e3                     # the last one becomes the fog
+  vmov df.e3, nf.e3
+  vmov di.e7, ni.e7
+  vmov df.e7, nf.e7
+  vmudh junk, middle, k.e1
+  vmadn junk, df, scale
+  vmadh si, di, scale
+  vaddc look, look, offset
+  vge ti, si, zeros                     # fog, 0 to 32767
+  vaddc ti, ti, ti
+  slv si.e0, 0(s2)
+  slv si.e4, 24(s2)
+  ssv si.e2, 4(s2)
+  ssv si.e6, 28(s2)
+  sw t8, 8(s2)
+  sw t9, 32(s2)
+  slv look.e0, 12(s2)
+  slv look.e4, 36(s2)
+  ssv ni.e3, 16(s2)
+  ssv nf.e3, 18(s2)
+  ssv ri.e3, 20(s2)
+  ssv rf.e3, 22(s2)
+  ssv ni.e7, 40(s2)
+  ssv nf.e7, 42(s2)
+  ssv ri.e7, 44(s2)
+  ssv rf.e7, 46(s2)
+  and t9, s2, s7
+  add t9, t9, k1
+  sbv ti.e3, 11(t9)
+  sbv ti.e7, 35(t9)
+  vlt junk, old, low
+  cfc2 t0, vcc
+  vge junk, old, high
+  cfc2 t1, vcc
+  vabs older, old, old
+  vge junk, older, far
+  cfc2 t2, vcc
+  andi t3, t0, 3                        # left, above
+  andi t4, t1, 3                        # right, below
+  sll t4, t4, 2
+  andi t5, t0, 8                        # too close
+  sll t5, t5, 1
+  andi t7, t2, 3                        # too far off the screen
+  sll t7, t7, 5
+  or t3, t3, t4
+  or t5, t5, t7
+  or t3, t3, t5
+  srl t0, t0, 4
+  srl t1, t1, 4
+  srl t2, t2, 4
+  andi t4, t0, 3
+  andi t5, t1, 3
+  sll t5, t5, 2
+  or t4, t4, t5
+  andi t5, t0, 8
+  sll t5, t5, 1
+  andi t7, t2, 3
+  sll t7, t7, 5
+  or t5, t5, t7
+  or t4, t4, t5
+  sb t3, 6(t6)
+  sb t4, 30(t6)
+  vor old, zeros, si                    # the next round looks at these
+  vmov old.e3, ci.e3
+  vmov old.e7, ci.e7
+  move t6, s2
+  addi v1, v1, -2
+  addi s6, s6, 32
+  addi s2, s2, 48
+  bgtz v1, vertices_next
+  nop
+  vlt junk, old, low
+  cfc2 t0, vcc
+  vge junk, old, high
+  cfc2 t1, vcc
+  vabs older, old, old
+  vge junk, older, far
+  cfc2 t2, vcc
+  andi t3, t0, 3                        # left, above
+  andi t4, t1, 3                        # right, below
+  sll t4, t4, 2
+  andi t5, t0, 8                        # too close
+  sll t5, t5, 1
+  andi t7, t2, 3                        # too far off the screen
+  sll t7, t7, 5
+  or t3, t3, t4
+  or t5, t5, t7
+  or t3, t3, t5
+  srl t0, t0, 4
+  srl t1, t1, 4
+  srl t2, t2, 4
+  andi t4, t0, 3
+  andi t5, t1, 3
+  sll t5, t5, 2
+  or t4, t4, t5
+  andi t5, t0, 8
+  sll t5, t5, 1
+  andi t7, t2, 3
+  sll t7, t7, 5
+  or t5, t5, t7
+  or t4, t4, t5
+  sb t3, 6(t6)
+  sb t4, 30(t6)
+  j next
+  nop
+
+# ---- triangles ----
+endi := $v01                            # r g b a s t 1/w z
+endf := $v02
+dxi := $v03
+dxf := $v04
+dei := $v05
+def := $v06
+dyi := $v07
+dyf := $v08
+at1 := $v09
+at2 := $v10
+at3 := $v11
+ma := $v12
+ha := $v13
+wi := $v14
+wf := $v15
+edi := $v16
+edf := $v17
+nzi := $v18
+nzf := $v19
+sli := $v20
+slf := $v21
+xy32 := $v22
+xy21 := $v23
+hml := $v24
+fyi := $v25
+fyf := $v26
+
+pair:
+  addi gp, s0, -7
+  li sp, 2
+  j triangles_start
+  li fp, 4
+triangles:
+  andi sp, t8, 0xff
+  sll a2, sp, 1
+  add a2, a2, sp
+  addi a2, a2, 7
+  andi a2, a2, 0xff8
+  addi a2, a2, -1
+  li a0, Indices
+  move a1, t9
+  jal dma
+  li gp, Indices
+  li fp, 3
+triangles_start:
+  lw t0, Full(zero)
+  sub t0, t0, s5
+  blez t0, next
+  lw s6, Triangle(zero)
+  lw s7, Cull(zero)
+  srl t0, s6, 24
+  andi t1, t0, 2                        # with a texture, the depth comes 64 bytes later
+  sll t1, t1, 5
+  addi s2, t1, 96
+  andi t0, t0, 1
+  sll t0, t0, 4
+  add k1, s2, t0                        # the length of a whole triangle
+triangles_next:
+  lbu a1, 0(gp)
+  lbu a2, 1(gp)
+  lbu a3, 2(gp)
+  add gp, gp, fp
+  addi sp, sp, -1
+  sll a1, a1, 3
+  sll a2, a2, 3
+  sll a3, a3, 3
+  addi a1, a1, Vertices
+  addi a2, a2, Vertices
+  addi a3, a3, Vertices
+  lbu t0, 6(a1)
+  lbu t1, 6(a2)
+  lbu t2, 6(a3)
+  lh t4, 2(a1)
+  lh t5, 2(a2)
+  lh t6, 2(a3)
+  and t3, t0, t1
+  and t3, t3, t2
+  andi t3, t3, 15                       # all on the same outer side
+  or t7, t0, t1
+  or t7, t7, t2
+  andi t7, t7, 0xf0                     # one of them can't be drawn
+  or t3, t3, t7
+  bnez t3, triangles_done
+  move v0, s7
+  slt t0, t5, t4                        # sorted from top to bottom
+  beqz t0, sorted1
+  slt t0, t6, t5
+  move t1, a1
+  move a1, a2
+  move a2, t1
+  move t1, t4
+  move t4, t5
+  move t5, t1
+  xori v0, v0, 1
+  slt t0, t6, t5
+sorted1:
+  beqz t0, sorted2
+  slt t0, t6, t4
+  move t1, a2
+  move a2, a3
+  move a3, t1
+  xori v0, v0, 1
+  beqz t0, sorted2
+  nop
+  move t1, a1
+  move a1, a2
+  move a2, t1
+  xori v0, v0, 1
+sorted2:
+  # xy32 = x3 x2 x3 - y3 y2 y3 -   xy21 = x1 - x2 - y1 - y2 -
+  lsv xy32.e0, 0(a3)
+  lsv xy32.e4, 2(a3)
+  vor xy32, zeros, xy32.h0
+  lsv xy32.e1, 0(a2)
+  lsv xy32.e5, 2(a2)
+  lsv xy21.e0, 0(a1)
+  lsv xy21.e2, 0(a2)
+  lsv xy21.e4, 2(a1)
+  lsv xy21.e6, 2(a2)
+  ssv xy21.e4, 6(s3)
+  ssv xy32.e5, 4(s3)
+  ssv xy32.e4, 2(s3)
+  luv at1.e0, 8(a1)
+  luv at2.e0, 8(a2)
+  luv at3.e0, 8(a3)
+  llv at1.e4, 12(a1)
+  llv at2.e4, 12(a2)
+  llv at3.e4, 12(a3)
+  lw t4, 16(a1)                         # everything relative to the closest corner
+  lw t5, 16(a2)
+  lw t6, 16(a3)
+  sub t7, t4, t5
+  sra t1, t7, 31
+  and t7, t7, t1
+  add t5, t5, t7
+  sub t7, t5, t6
+  sra t1, t7, 31
+  and t7, t7, t1
+  add t6, t6, t7
+  srl t7, t6, 5                         # a little less, since dots that are only partly covered lie beyond that corner
+  sub t6, t6, t7
+  mtc2 t6, wf.e0
+  srl t6, t6, 16
+  mtc2 t6, wi.e0
+  lsv wi.e4, 20(a1)
+  lsv wi.e5, 20(a2)
+  lsv wi.e6, 20(a3)
+  lsv wf.e4, 22(a1)
+  lsv wf.e5, 22(a2)
+  lsv wf.e6, 22(a3)
+  # hml = hx mx lx my   hy my ly mx
+  vsubc hml, xy32, xy21.q0
+  vmov hml.e7, hml.e1
+  vmov hml.e3, hml.e5
+  vmudh nzf, hml, hml.h3
+  vsar nzi, hi
+  vsar nzf, md
+  vsubc nzf, nzf, nzf.e0
+  vsub nzi, nzi, nzi.e0                 # in e4: hy * mx - hx * my
+  vrcph nzi.e0, nzi.e4
+  vrcpl nzf.e0, nzf.e4
+  vrcph nzi.e0, zeros.e0
+  vrcp slf.e6, hml.e6                   # 1 / ly, 1 / my, 1 / hy
+  vrcph sli.e6, zeros.e0
+  vrcp slf.e5, hml.e5
+  vrcph sli.e5, zeros.e0
+  vrcp slf.e4, hml.e4
+  vrcph sli.e4, zeros.e0
+  vmov slf.e7, nzf.e0
+  vmov sli.e7, nzi.e0
+  vaddc slf, slf, slf
+  vadd sli, sli, sli
+  vxor junk, junk, junk
+  vmov junk.e7, nzi.e4
+  vmov hml.e7, nzf.e4
+  lqv dyi, Two(zero)
+  vmudl ma, slf, hml                   # made exact
+  vmadm ma, sli, hml
+  vmadn ma, slf, junk
+  vmadh ha, sli, junk
+  vsubc ma, zeros, ma
+  vsub ha, dyi, ha
+  vmudl dyi, ma, slf
+  vmadm dyi, ha, slf
+  vmadn slf, ma, sli
+  vmadh sli, ha, sli
+  vmov nzf.e0, slf.e7
+  vmov nzi.e0, sli.e7
+  mfc2 t0, nzi.e4
+  slt t0, t0, zero
+  xori t0, t0, 1                        # is the long edge on the left?
+  beq t0, v0, triangles_done
+  sll t0, t0, 23
+  or t3, s6, t0
+  sqv slf.e4, 16(s3)                    # 1/hy 1/my 1/ly to the front
+  lqv slf.e0, 16(s3)
+  sqv sli.e4, 16(s3)
+  lqv sli.e0, 16(s3)
+  vmudn nzf, nzf, k.e3
+  vmadh nzi, nzi, k.e3
+  # the part of y1 behind the point, negative
+  vmudm fyi, xy21, k.e6
+  vmadn fyf, zeros, zeros
+  vsubc fyf, zeros, fyf
+  vsub fyi, fyi, fyi
+  vmudn junk, slf, hml
+  vmadh junk, sli, hml
+  vsar slf, md
+  vsar sli, hi                          # slopes: hx/hy mx/my lx/ly
+  ssv slf.e2, 14(s3)
+  ssv sli.e2, 12(s3)
+  ssv slf.e1, 30(s3)
+  ssv sli.e1, 28(s3)
+  ssv slf.e0, 22(s3)
+  ssv sli.e0, 20(s3)
+  vmudm endi, xy21, k.e6             # x in 16.16
+  vmadn endf, zeros, zeros
+  ssv endf.e2, 10(s3)
+  ssv endi.e2, 8(s3)
+  vmudl junk, slf, fyf.e4
+  vmadm junk, sli, fyf.e4
+  vmadn edf, slf, fyi.e4
+  vmadh edi, sli, fyi.e4
+  vaddc edf, edf, endf.q0
+  vadd edi, edi, endi.q0
+  ssv edf.e1, 26(s3)
+  ssv edi.e1, 24(s3)
+  ssv edf.e0, 18(s3)
+  ssv edi.e0, 16(s3)
+  srl t0, t3, 16
+  sh t0, 0(s3)
+  vmudl junk, wf, wf.e0
+  vmadm junk, wi, wf.e0
+  vmadn wf, wf, wi.e0
+  vmadh wi, wi, wi.e0
+  veq wi, wi, zeros
+  vmrg wf, wf, k.e4
+  ldv wf.e0, Shade(zero)
+  vmudm at1, at1, wf.h0
+  vmudm at2, at2, wf.h1
+  vmudm at3, at3, wf.h2
+  vmudl wf, wf, k.e7                 # half of it
+  vmov at1.e6, wf.e4
+  vmov at2.e6, wf.e5
+  vmov at3.e6, wf.e6
+  lsv at1.e7, 4(a1)                     # the depth is not divided
+  lsv at2.e7, 4(a2)
+  lsv at3.e7, 4(a3)
+  vsubc junk, zeros, zeros
+  vsub ma, at2, at1
+  vsub ha, at3, at1
+  mfc2 t0, hml.e5
+  mfc2 t1, hml.e0
+  sub t0, zero, t0
+  sub t1, zero, t1
+  mtc2 t0, hml.e5
+  mtc2 t1, hml.e0
+  vmudh dxf, ma, hml.e4
+  vmadh dxf, ha, hml.e5
+  vsar dxf, md
+  vsar dxi, hi
+  vmudh dyf, ha, hml.e1
+  vmadh dyf, ma, hml.e0
+  vsar dyf, md
+  vsar dyi, hi
+  vmudl junk, dxf, nzf.e0
+  vmadm junk, dxi, nzf.e0
+  vmadn dxf, dxf, nzi.e0
+  vmadh dxi, dxi, nzi.e0
+  vmudl junk, dyf, nzf.e0
+  vmadm junk, dyi, nzf.e0
+  vmadn dyf, dyf, nzi.e0
+  vmadh dyi, dyi, nzi.e0
+  vmadl junk, dxf, slf.e0               # adds to what is still there
+  vmadm junk, dxi, slf.e0
+  vmadn def, dxf, sli.e0
+  vmadh dei, dxi, sli.e0
+  vmudl junk, def, fyf.e4
+  vmadm junk, dei, fyf.e4
+  vmadn endf, def, fyi.e4
+  vmadh endi, dei, fyi.e4
+  vmadh endi, at1, k.e1
+  add t2, s3, s2                        # where the depth goes
+  sdv endi.e0, 32(s3)
+  sdv dxi.e0, 40(s3)
+  sdv endf.e0, 48(s3)
+  sdv dxf.e0, 56(s3)
+  sdv dei.e0, 64(s3)
+  sdv dyi.e0, 72(s3)
+  sdv def.e0, 80(s3)
+  sdv dyf.e0, 88(s3)
+  sdv endi.e4, 96(s3)
+  sdv dxi.e4, 104(s3)
+  sdv endf.e4, 112(s3)
+  sdv dxf.e4, 120(s3)
+  sdv dei.e4, 128(s3)
+  sdv dyi.e4, 136(s3)
+  sdv def.e4, 144(s3)
+  sdv dyf.e4, 152(s3)
+  ssv endi.e7, 0(t2)
+  ssv endf.e7, 2(t2)
+  ssv dxi.e7, 4(t2)
+  ssv dxf.e7, 6(t2)
+  ssv dei.e7, 8(t2)
+  ssv def.e7, 10(t2)
+  ssv dyi.e7, 12(t2)
+  ssv dyf.e7, 14(t2)
+  add s3, s3, k1
+  sub t0, s3, s4
+  slti t0, t0, Limit
+  bnez t0, triangles_done
+  nop
+  jal flush
+  nop
+triangles_done:
+  bgtz sp, triangles_next
+  nop
+  j next
+  nop
+
+# ---- sound ----
+Hear:                                   # leaves everything alone that belongs to a picture
+  lw s1, Task(zero)
+  vxor zeros, zeros, zeros
+  j fetch
+  lqv k, K(zero)
+hush:
+  break
+  nop
+
+Even = Vertices + 8                     # left and right of the moments 0 2 4 6, for 17 groups of eight
+Odd = Vertices + 280                    # of 1 3 5 7
+Echo = Vertices + 552                   # what goes into the echo, all eight
+Samples = Vertices + 840
+first := $v01
+second := $v02
+part := $v03
+loud := $v04
+change := $v05
+even := $v06
+odd := $v07
+echo := $v08
+sendx := $v09
+twos := $v10
+
+silence:
+  li t0, Even
+  li t1, 51
+silent:
+  sqv zeros, 0(t0)
+  addi t1, t1, -1
+  bgtz t1, silent
+  addi t0, t0, 16
+  j next
+  addi s0, s0, 24
+
+voice:
+  andi a2, t8, 0xfff
+  li a0, Samples
+  jal dma
+  move a1, t9
+  lw t0, 0(s0)
+  lw t1, 4(s0)
+  llv loud.e0, 8(s0)
+  llv loud.e2, 8(s0)
+  llv loud.e4, 8(s0)
+  llv loud.e6, 8(s0)
+  llv change.e0, 12(s0)
+  llv change.e2, 12(s0)
+  llv change.e4, 12(s0)
+  llv change.e6, 12(s0)
+  lsv sendx.e0, 16(s0)
+  addi s0, s0, 24
+  li t2, Even
+  li t3, 17
+  li t5, Samples
+voice_next:
+  srl t4, t0, 15
+  andi t4, t4, 0xffe
+  add t4, t4, t5
+  mtc2 t0, part.e0
+  add t0, t0, t1
+  lsv first.e0, 0(t4)
+  lsv second.e0, 2(t4)
+  srl t6, t0, 15
+  andi t6, t6, 0xffe
+  add t6, t6, t5
+  mtc2 t0, part.e1
+  add t0, t0, t1
+  lsv first.e1, 0(t6)
+  lsv second.e1, 2(t6)
+  srl t7, t0, 15
+  andi t7, t7, 0xffe
+  add t7, t7, t5
+  mtc2 t0, part.e2
+  add t0, t0, t1
+  lsv first.e2, 0(t7)
+  lsv second.e2, 2(t7)
+  srl t8, t0, 15
+  andi t8, t8, 0xffe
+  add t8, t8, t5
+  mtc2 t0, part.e3
+  add t0, t0, t1
+  lsv first.e3, 0(t8)
+  lsv second.e3, 2(t8)
+  srl t4, t0, 15
+  andi t4, t4, 0xffe
+  add t4, t4, t5
+  mtc2 t0, part.e4
+  add t0, t0, t1
+  lsv first.e4, 0(t4)
+  lsv second.e4, 2(t4)
+  srl t6, t0, 15
+  andi t6, t6, 0xffe
+  add t6, t6, t5
+  mtc2 t0, part.e5
+  add t0, t0, t1
+  lsv first.e5, 0(t6)
+  lsv second.e5, 2(t6)
+  srl t7, t0, 15
+  andi t7, t7, 0xffe
+  add t7, t7, t5
+  mtc2 t0, part.e6
+  add t0, t0, t1
+  lsv first.e6, 0(t7)
+  lsv second.e6, 2(t7)
+  srl t8, t0, 15
+  andi t8, t8, 0xffe
+  add t8, t8, t5
+  mtc2 t0, part.e7
+  add t0, t0, t1
+  lsv first.e7, 0(t8)
+  lsv second.e7, 2(t8)
+  lqv even, 0(t2)
+  lqv odd, 272(t2)
+  lqv echo, 544(t2)
+  vsubc second, second, first
+  vmudm second, second, part
+  vaddc first, first, second
+  vmudh junk, even, k.e1
+  vmacf even, loud, first.q0
+  vmudh junk, odd, k.e1
+  vmacf odd, loud, first.q1
+  vmudh junk, echo, k.e1
+  vmacf echo, first, sendx.e0
+  vaddc loud, loud, change
+  sqv even, 0(t2)
+  sqv odd, 272(t2)
+  sqv echo, 544(t2)
+  addi t3, t3, -1
+  addi t2, t2, 16
+  bgtz t3, voice_next
+  nop
+  j next
+  nop
+
+Delay = Vertices + 840                  # the echo of before, left and right in turn
+Spoken = Vertices + 840 + 544           # what is heard
+speak:
+  lw s6, 0(s0)                          # the echo's place in main memory
+  move v1, t9
+  lsv sendx.e0, 4(s0)
+  lsv sendx.e1, 6(s0)
+  addi s0, s0, 24
+  li a0, Delay
+  move a1, s6
+  jal dma
+  li a2, 543
+  li t0, Even
+  li t1, 17
+  li t2, Delay
+  li t3, Spoken
+  lqv twos, Two(zero)
+speak_next:
+  lqv even, 0(t0)
+  lqv odd, 272(t0)
+  lqv echo, 544(t0)
+  llv first.e0, 0(t2)                   # the delayed sound in the same two halves
+  llv second.e0, 4(t2)
+  llv first.e2, 8(t2)
+  llv second.e2, 12(t2)
+  llv first.e4, 16(t2)
+  llv second.e4, 20(t2)
+  llv first.e6, 24(t2)
+  llv second.e6, 28(t2)
+  vmudh junk, even, k.e2                # twice the sum of the voices, and the echo
+  vmacf even, first, sendx.e1
+  vmudh junk, odd, k.e2
+  vmacf odd, second, sendx.e1
+  vmudh junk, twos, echo.q0             # the echo goes on, softer
+  vmacf part, first, sendx.e0
+  vmudh junk, twos, echo.q1
+  vmacf change, second, sendx.e0
+  slv even.e0, 0(t3)
+  slv odd.e0, 4(t3)
+  slv even.e2, 8(t3)
+  slv odd.e2, 12(t3)
+  slv even.e4, 16(t3)
+  slv odd.e4, 20(t3)
+  slv even.e6, 24(t3)
+  slv odd.e6, 28(t3)
+  ssv part.e1, 0(t2)                    # left and right change places
+  ssv part.e0, 2(t2)
+  ssv change.e1, 4(t2)
+  ssv change.e0, 6(t2)
+  ssv part.e3, 8(t2)
+  ssv part.e2, 10(t2)
+  ssv change.e3, 12(t2)
+  ssv change.e2, 14(t2)
+  ssv part.e5, 16(t2)
+  ssv part.e4, 18(t2)
+  ssv change.e5, 20(t2)
+  ssv change.e4, 22(t2)
+  ssv part.e7, 24(t2)
+  ssv part.e6, 26(t2)
+  ssv change.e7, 28(t2)
+  ssv change.e6, 30(t2)
+  addi t1, t1, -1
+  addi t0, t0, 16
+  addi t3, t3, 32
+  bgtz t1, speak_next
+  addi t2, t2, 32
+  li t0, Spoken                         # both blocks to main memory
+  li t2, 543
+  mtc0 t0, dma_spaddr
+  mtc0 v1, dma_ramaddr
+  mtc0 t2, dma_write
+  li t0, Delay
+speak_wait:
+  mfc0 at, dma_full
+  bnez at, speak_wait
+  nop
+  mtc0 t0, dma_spaddr
+  mtc0 s6, dma_ramaddr
+  mtc0 t2, dma_write
+  jal wait
+  nop
+  j next
+  nop

@@ -1,8 +1,42 @@
 // What the tests share. CHROME picks the browser (default: Playwright's own); VK_DRIVER_FILES can name a software Vulkan driver.
-const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path'), zlib = require('zlib'), os = require('os');
+const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
 const built = exports.built = path.join(__dirname, '../dist/prong.html'), out = exports.out = path.join(__dirname, 'out'); fs.mkdirSync(out, { recursive: true });
 // The same page with its heaviest shaders left out, so that a computer without a GPU keeps up. The picture stays black.
-exports.light = (page = built) => { const html = fs.readFileSync(page, 'utf8'), m = html.match(/id="shaders">([^<]*)</), sh = JSON.parse(zlib.gunzipSync(Buffer.from(m[1], 'base64'))), f = path.join(out, 'light.html'); for (const k of ['ubershader', 'tile_binning_combined', 'span_setup', 'tmem_update', 'vi_filter']) sh[k] = '@compute @workgroup_size(8,8) fn main() {}'; fs.writeFileSync(f, html.replace(m[1], zlib.gzipSync(JSON.stringify(sh)).toString('base64'))); return f; };
+const { unpackTight } = require('../app/unpack.js');
+// The opposite of app/unpack.js, for the tests alone: byte after byte, without looking for what was there before.
+const tight = exports.tight = data => {
+  const head = Buffer.alloc(5), out = [], chance = new Uint16Array(0x300).fill(1024), plain = new Uint16Array(1).fill(1024);
+  head.writeUInt32BE(data.length, 1);
+  let low = 0n, range = 0xffffffff, held = 0, more = 1;
+  const shift = () => {
+    if (low < 0xff000000n || low > 0xffffffffn) {
+      const carry = Number(low >> 32n);
+      for (let b = held; more; more--, b = 0xff) out.push((b + carry) & 255);
+      held = Number((low >> 24n) & 255n);
+    }
+    more++;
+    low = (low & 0xffffffn) << 8n;
+  };
+  const bit = (p, i, b) => {
+    const bound = (range >>> 11) * p[i];
+    if (b) low += BigInt(bound), range -= bound, p[i] -= p[i] >> 5;
+    else range = bound, p[i] += (2048 - p[i]) >> 5;
+    while (range < 0x1000000) range = (range << 8) >>> 0, shift();
+  };
+  for (const v of data) {
+    bit(plain, 0, 0);
+    for (let m = 1, i = 7; i >= 0; i--) bit(chance, m, (v >> i) & 1), m = (m << 1) | ((v >> i) & 1);
+  }
+  for (let i = 0; i < 5; i++) shift();
+  return Buffer.concat([head, Buffer.from(out)]);
+};
+// The same page with its heaviest shaders left out, so that a computer without a GPU keeps up. The picture stays black.
+exports.light = (page = built) => {
+  const html = fs.readFileSync(page, 'utf8'), m = html.match(/id="shaders">([^<]*)</), shaders = JSON.parse(Buffer.from(unpackTight(new Uint8Array(Buffer.from(m[1], 'base64'))))), f = path.join(out, 'light.html');
+  for (const k of ['ubershader', 'tile_binning_combined', 'span_setup', 'tmem_update', 'vi_filter']) shaders[k] = '@compute @workgroup_size(8,8) fn main() {}';
+  fs.writeFileSync(f, html.replace(m[1], tight(Buffer.from(JSON.stringify(shaders))).toString('base64')));
+  return f;
+};
 // Phones run the engine in a worker. A test machine is slow to say whether it can, so it gets more time. WAY=page keeps the engine on the page.
 exports.asPhones = html => html.replace('"page": false', process.env.WAY == 'page' ? '"page": true' : '"page": false, "probe": 60000');
 exports.serve = (file = process.env.HTML || built, port = 8123) =>
@@ -27,5 +61,5 @@ exports.steady = page =>
   page.evaluate(() => {
     const before = window.unpack;
     const clock = 'self.requestAnimationFrame = f => setTimeout(() => f(performance.now()), 8);\n';
-    window.unpack = async id => (id == 'engine' ? text.encode(clock + untext.decode(await before(id))) : before(id));
+    window.unpack = id => (id == 'engine' ? text.encode(clock + untext.decode(before(id))) : before(id));
   });

@@ -103,7 +103,7 @@ const names = 'a b z start l r cUp cDown cLeft cRight up down left right'.split(
   ok('F4 without a saved moment says so', /Nothing is saved yet. F2/.test(await p.says()), await p.says());
   await p.tapKey('F2');
   await p.waitForFunction(() => /^Saved/.test($('toast').textContent), null, { timeout: 20000 });
-  const kept = await p.evaluate(async () => (await Store.get('states', 'demo:quick')).time);
+  const kept = await p.evaluate(async () => (await Store.get('states', 'swirlwind:quick')).time);
   await p.waitForTimeout(1500);
   await p.evaluate(() => {
     const call = Engine.call;

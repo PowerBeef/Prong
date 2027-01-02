@@ -171,6 +171,12 @@ extern "C" void rdp_flush_web();
 API void web_flush() { rdp_flush_web(); }  // hands all pending drawing to the GPU
 API u8* web_page_owner() { return ares::Nintendo64::RDRAM::Writable::pageOwner; }
 #endif
+// The game that comes with Prong has a letter box at the end of its boot area: a mark, and a word that says whose picture it
+// shall draw and for how many more fields nobody will see one (game/main.c). Returns whether this cartridge has it.
+API u32 web_mail(u32 word) {
+  auto& rom = ares::Nintendo64::cartridge.rom; if(rom.size < 0x1000 || *(u32*)&rom.data[0xff0] != 0x53574c31) return 0;
+  *(u32*)&rom.data[0xff4] = word; return 1;
+}
 API void web_jit_reset() { using namespace ares::Nintendo64; cpu.recompiler.forget(); rsp.recompiler.forget(); }
 API void web_direct(u32 way) { ares::Nintendo64::cpu.recompiler.direct = way; }  // before anything runs: 0 where functions may not jump to each other
 API void web_idle(bool skip) { ares::Nintendo64::cpu.recompiler.skipIdle = skip; }  // for tests: idle loops are run or skipped

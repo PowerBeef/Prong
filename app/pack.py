@@ -11,12 +11,13 @@ file. app/build.json holds the name and when it was first built; it is written h
 """
 import base64
 import datetime
-import gzip
 import hashlib
 import json
+import lzma
 import os
 import re
 import shutil
+import struct
 import sys
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -46,8 +47,16 @@ def b64(data):
     return base64.b64encode(data).decode()
 
 
-def zipped(data):
-    return gzip.compress(data if isinstance(data, bytes) else data.encode(), 9, mtime=0)
+def tight(data):
+    """Packed as app/unpack.js expects it, with the settings that suit it best."""
+    data = data if isinstance(data, bytes) else data.encode()
+    best = b''
+    for lc, lp, pb in ((4, 0, 0), (3, 0, 0), (3, 0, 2), (0, 2, 2), (2, 2, 2)):
+        how = {'id': lzma.FILTER_LZMA1, 'preset': 9 | lzma.PRESET_EXTREME, 'lc': lc, 'lp': lp, 'pb': pb, 'dict_size': 1 << 22}
+        made = bytes([(pb * 5 + lp) * 9 + lc]) + struct.pack('>I', len(data)) + lzma.compress(data, lzma.FORMAT_RAW, filters=[how])
+        if not best or len(made) < len(best):
+            best = made
+    return best
 
 
 def short(*parts):
@@ -70,10 +79,10 @@ def script(text):
 # ---- what goes in ----
 wasm = read(core + 'out/core.wasm', 'rb')
 shaders = read(core + 'rdp/out/shaders.json')
-engine = '\n'.join([sources(core, ['gpu.js', 'out/core.js']), sources(here + '/', ['hand.js', 'pace.js', 'worker.js'])])
-app = sources(here + '/', [n + '.js' for n in ('store', 'layout', 'pads', 'keys', 'net', 'queue', 'sound', 'main', 'launch', 'desk', 'steer', 'report', 'together')])
+engine = '\n'.join([sources(core, ['gpu.js', 'out/core.js']), sources(here + '/', ['unpack.js', 'hand.js', 'pace.js', 'worker.js'])])
+app = sources(here + '/', [n + '.js' for n in ('unpack', 'store', 'layout', 'pads', 'keys', 'net', 'queue', 'sound', 'main', 'launch', 'desk', 'steer', 'report', 'together')])
 worklet = read(here + '/queue.js') + read(here + '/worklet.js')
-demo = read(root + '/demo/bumper.z64', 'rb')
+demo = read(root + '/game/swirlwind.z64', 'rb')
 label = read(here + '/icons/demo.webp', 'rb')
 licences = read(here + '/licences.txt')
 page = read(here + '/index.html')
@@ -109,12 +118,12 @@ else:
         write(known, json.dumps(build, indent=2) + '\n')
 
 # ---- icons, and how it is installed ----
-def icon(src, size, purpose):
-    return {'src': src, 'sizes': f'{size}x{size}', 'type': 'image/png', 'purpose': purpose}
+def icon(src, size, purpose, kind='png'):
+    return {'src': src, 'sizes': f'{size}x{size}', 'type': 'image/' + kind, 'purpose': purpose}
 
 
-def picture(size):
-    return 'data:image/png;base64,' + b64(read(f'{here}/icons/{size}.png', 'rb'))
+def picture(size, kind='png'):
+    return f'data:image/{kind};base64,' + b64(read(f'{here}/icons/{size}.{kind}', 'rb'))
 
 
 look = {'display': 'fullscreen', 'background_color': '#14151c', 'theme_color': '#14151c'}
@@ -148,7 +157,7 @@ if site:
         f'<meta property="og:image" content="{address}screens.png"><meta name="twitter:card" content="summary_large_image">'
     )
 else:
-    icons = [icon(picture('192'), 192, 'any'), icon(picture('512'), 512, 'any maskable')]
+    icons = [icon(picture('192'), 192, 'any'), icon(picture('512', 'webp'), 512, 'any maskable', 'webp')]  # as a PNG it is seven times as large
     manifest = {'name': 'Prong', 'short_name': 'Prong', **look, 'start_url': '.', 'icons': icons}
     head = f'<link rel="icon" href="{picture("192")}"><link rel="apple-touch-icon" href="{picture("180")}">'
     app += f"""
@@ -176,11 +185,11 @@ body = (
     + data('check-sums', json.dumps(json.loads(check)), 'application/json')
     + data('licences', script(licences))
     + data('worklet', script(worklet))
-    + data('core-wasm', b64(zipped(wasm)))
-    + data('shaders', b64(zipped(shaders)))
-    + data('engine', b64(zipped(engine)))
+    + data('core-wasm', b64(tight(wasm)))
+    + data('shaders', b64(tight(shaders)))
+    + data('engine', b64(tight(engine)))
     + data('demo-label', 'data:image/webp;base64,' + b64(label))
-    + data('demo-rom', b64(zipped(demo)))
+    + data('demo-rom', b64(tight(demo)))
     + '<script>\n"use strict";\n' + script(app) + '\n</script>'
 )
 for mark, text in (('<!--icons-->', head), ('/*fonts*/', fonts), ('/*style*/', style), ('<!--logo-->', logo), ('<!--script-->', body)):

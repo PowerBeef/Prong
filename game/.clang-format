@@ -1,0 +1,17 @@
+# clang-format -i *.h *.c, for version 18
+BasedOnStyle: Google
+ColumnLimit: 160
+AllowShortBlocksOnASingleLine: Empty
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortEnumsOnASingleLine: true
+AllowShortFunctionsOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+AlignTrailingComments: { Kind: Leave }
+AlignOperands: false
+BreakStringLiterals: false
+DerivePointerAlignment: false
+PointerAlignment: Right
+ReflowComments: false
+SortIncludes: Never
+SpacesBeforeTrailingComments: 1

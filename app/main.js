@@ -193,7 +193,7 @@ async function showLibrary() {
   if (!list.some(g => g.id == Demo.id)) list.push(Demo);
   const first = list[0],
     resume = first && (await momentOf(first).then(m => m && opens(m)));
-  const lastTime = first.id == Demo.id ? 'A small game to try the controls with, for one to four players' : 'Ready to play';
+  const lastTime = first.id == Demo.id ? 'Glass marbles racing through the sky, for one to four players' : 'Ready to play';
   glowOf(first);
   $('slot').innerHTML = `${cartridge(first, true)}<div class="mouth">
       <strong>${esc(first.name)}</strong><small>${first.played ? 'Last played ' + ago(first.played) : lastTime}</small>
@@ -284,11 +284,7 @@ function gameSheet(game) {
                   act(b, {
                     no: closeSheet,
                     async yes() {
-                      Unstored.delete(game.id);
-                      for (const s of ['games', 'roms', 'saves']) await Store.remove(s, game.id);
-                      await Store.remove('kv', codeOf(game));
-                      await Store.remove('kv', drawingOf(game));
-                      for (const k of ['auto', 'earlier', 'old', 'quick', 1, 2, 3]) await Store.remove('states', game.id + ':' + k);
+                      await forgetGame(game);
                       closeSheet();
                       showLibrary();
                       toast('Removed.');
@@ -443,8 +439,8 @@ const Engine = {
     return (this.ready ??= (async () => {
       if (!navigator.gpu) throw noGraphics(false);
       const parts = JSON.parse(document.getElementById('engine-parts').textContent),
-        wasm = await unpack('core-wasm'),
-        shaders = JSON.parse(untext.decode(await unpack('shaders'))),
+        wasm = packed('core-wasm'), // the engine unpacks these two itself
+        shaders = packed('shaders'),
         source = untext.decode(await unpack('engine'));
       this.next = 1;
       let audio = null;
@@ -580,10 +576,9 @@ self.onmessage = e => hear(e.data);`,
     if (m.broken) this.message({ t: 'error', message: m.e });
   },
 };
-async function unpack(id) {
-  const s = document.getElementById(id).textContent,
-    raw = base64url.from8(s.trim());
-  return through(raw, new DecompressionStream('gzip'));
+const packed = id => base64url.from8(document.getElementById(id).textContent.trim());
+function unpack(id) {
+  return unpackTight(packed(id));
 }
 
 // ---- playing ----
@@ -597,8 +592,14 @@ Pads.send = (i, v) => Engine.send('pad', { i, v });
 const codeOf = game => 'code:' + game.id;
 // The versions of the drawing program that it needs. They are compiled again each time, so any build can use the list.
 const drawingOf = game => 'drawing:' + game.id;
+async function forgetGame(game) {
+  Unstored.delete(game.id);
+  for (const s of ['games', 'roms', 'saves']) await Store.remove(s, game.id);
+  for (const k of [codeOf(game), drawingOf(game)]) await Store.remove('kv', k);
+  for (const k of ['auto', 'earlier', 'old', 'quick', 1, 2, 3]) await Store.remove('states', game.id + ':' + k);
+}
 async function loadGame(game, { state, saves, ports, clock, region } = {}) {
-  const rom = game.id == Demo.id ? await unpack('demo-rom') : await Cart.rom(game.id),
+  const rom = game.id == Demo.id ? unpack('demo-rom') : await Cart.rom(game.id),
     kept = await Store.get('kv', codeOf(game)).catch(() => null),
     drawing = await Store.get('kv', drawingOf(game)).catch(() => null);
   const info = await Engine.call('load', {

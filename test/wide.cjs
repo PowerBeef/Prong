@@ -346,7 +346,7 @@ const unreached = async () => {
   ok('two seconds without the mouse, and only the game is left', gone.join() == '0,none' && (await p.evaluate(() => getComputedStyle($('bar')).opacity)) == '1', gone);
   await p.click('#save');
   await p.waitForFunction(() => /^Saved/.test($('toast').textContent), null, { timeout: 20000 });
-  ok('the save button keeps the moment', await p.evaluate(async () => !!(await Store.get('states', 'demo:quick'))));
+  ok('the save button keeps the moment', await p.evaluate(async () => !!(await Store.get('states', 'swirlwind:quick'))));
   const line = await p.evaluate(() => {
     const r = $('loud').getBoundingClientRect();
     return [r.left, r.width, r.top + r.height / 2];
@@ -464,7 +464,7 @@ const unreached = async () => {
     await p.waitForFunction(() => Player.running, null, { timeout: 9000 }).catch(() => {});
     ok(
       '  its View button opens the menu, and A goes back without a jump in the game',
-      menu.join() == 'Bumper Stars,Back to the game' && next == 'Save states' && !(await p.sheet()) && !(await p.evaluate(() => window.heard)),
+      menu.join() == 'Swirlwind,Back to the game' && next == 'Save states' && !(await p.sheet()) && !(await p.evaluate(() => window.heard)),
       [menu, next, await p.sheet(), await p.evaluate(() => window.heard)]
     );
     await push(View);

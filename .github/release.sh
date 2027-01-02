@@ -22,7 +22,7 @@ $news
 
 ## Good to know
 
-Needs Safari 26 or later, or a current Chrome. One small game, Bumper Stars, is built in. Add your own cartridge files; they stay on your device. No commercial games are included. To play online together, everyone needs the same version."
+Needs Safari 26 or later, or a current Chrome. One game, Swirlwind, is built in. Add your own cartridge files; they stay on your device. No commercial games are included. To play online together, everyone needs the same version."
 
 if [ "${1:-}" = --notes ]; then
   echo "$notes"

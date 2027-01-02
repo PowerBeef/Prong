@@ -190,7 +190,7 @@ async function checkSheet(back) {
       $('checkSays').textContent = `Picture ${count(m.done)} of ${count(Sums.fields)}`;
       $('checkBar').style.width = (m.done / Sums.fields) * 100 + '%';
     };
-    const r = open && (await Engine.call('check', { rom: await unpack('demo-rom') }));
+    const r = open && (await Engine.call('check', { rom: unpack('demo-rom') }));
     if (!open || r.done < Sums.fields) return;
     Report.check = { ...r, page: Build.page, time: Date.now() };
     delete Report.check.made;

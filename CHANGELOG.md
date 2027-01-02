@@ -2,6 +2,21 @@
 
 A version is released by itself once its part below is written and it has passed the tests. See "Release it" in the [README](README.md).
 
+## 1.11.0
+
+A new game comes with Prong: **Swirlwind**. Glass marbles race through the sky, over eight tracks in eight worlds.
+
+- Grand Tour: four races for a trophy. Quick Race: any track, or a surprise that is new every time. Knockout: push the others off the edge. Time Trial: against the clock and your own best run.
+- Jump, boost, and six things to pick up. Four levels, from easy to expert.
+- For one to four players. The computer plays the marbles that nobody has chosen.
+- Online, everybody gets the whole screen instead of a part of it. Other games show everybody the same picture, as the console does.
+- Best times and trophies are kept with your saves.
+- Controllers shake, and Android phones vibrate, when something hits you.
+- All of it, with its music, takes about 100 KB of Prong. Everything is calculated when the game starts.
+- Prong itself is smaller than before, 0.97 MB instead of 1.15 MB, because it is packed more tightly.
+- The one-minute check under "How Prong runs here" now plays the new game. Results from before can't be compared with it.
+- The old game, Bumper Stars, has left the page. Moments you kept of it are gone.
+
 ## 1.10.1
 
 - Resident Evil 2 no longer freezes when you start a new game. The graphics chip could report that it was done a moment before the chip that sends it its work, which never happens on the console. It now takes the time a small drawing takes, as the real one does. Other games that wait for both could have stopped the same way.

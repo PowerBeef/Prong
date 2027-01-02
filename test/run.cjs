@@ -26,6 +26,7 @@ const core = [
   ['core/lost', 'the same without JSPI', /Consoles stay equal/, demo, 'nojspi'],
   ['core/programs', '170 processor programs'],
   ['core/order', 'the RSP is done before the graphics chip'],
+  ['core/seats', 'the built-in game: two screens, one race', /the same race in all/],
 ];
 const page = [
   ['plan', 'layout on 73 screens', /^0 with remarks/m],
